@@ -134,6 +134,53 @@ Precedence (highest first):
 
 Inside the TUI, `/help` lists all slash commands grouped by category; `/help <name>` shows details for one command, `/help <category>` filters to a single category (`session` / `config` / `tools` / `git` / `agent` / `skills` / `diagnostics` / `advanced` / …), and `/help all` is a flat list.
 
+## Phone pairing (Build Remote Agent)
+
+OpenSeek can attach **Build Remote Agent** as a pairing device: the iOS/Android
+app spectates (and can inject into) this desktop session through the free MIT
+`gbr-agent`. Phone and PC never open ports to each other.
+
+Website: https://grokbuildremote.com/ · Agent:
+https://github.com/LinespottingOrg/GrokBuildRemote-Agents (MIT) · Protocol
+`gbr/1` (agent **v0.6.0+**). Independent product. Not affiliated with xAI or
+SpaceX.
+
+`openseek serve --http` on **:7117** is OpenSeek's own IDE/CI runtime. It is
+**not** the GBR pair protocol. Pairing stays `gbr-agent pair` + `gbr-agent
+run`. Attach is only `http://127.0.0.1:8788` or `gbr-mcp` stdio. Phone is
+spectator + veto.
+
+```bash
+curl -fsSL https://grokbuildremote.com/install.sh | bash
+gbr-agent version
+gbr-agent pair && gbr-agent run
+git clone https://github.com/LinespottingOrg/GrokBuildRemote-Agents.git
+cd GrokBuildRemote-Agents/mcp/gbr-mcp && npm install
+```
+
+OpenSeek MCP config uses a top-level `servers` object
+(`~/.openseek/mcp.json` or `<workspace>/.openseek/mcp.json`):
+
+```json
+{
+  "servers": {
+    "gbr": {
+      "transport": "stdio",
+      "command": "node",
+      "args": ["GrokBuildRemote-Agents/mcp/gbr-mcp/bin/gbr-mcp.js"]
+    }
+  }
+}
+```
+
+Point `args` at the absolute path to `bin/gbr-mcp.js`. Do not commit mailbox
+keys.
+
+```bash
+curl -sS http://127.0.0.1:8788/health
+curl -sS http://127.0.0.1:8788/v1/sessions
+```
+
 ## Develop
 
 ```bash
