@@ -6,7 +6,8 @@
 // reasoning-replay flag, and a handful of capability numbers. This factory
 // captures that shape so each provider file is just a tiny config object.
 
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+// Loaded on first use, so processes that only list providers do not hold the SDK.
+const createOpenAICompatible = ((...args) => (require("@ai-sdk/openai-compatible") as typeof import("@ai-sdk/openai-compatible")).createOpenAICompatible(...args)) as typeof import("@ai-sdk/openai-compatible").createOpenAICompatible;
 import type { LanguageModel } from "ai";
 import type { LLMProvider, ProviderCapability, ProviderModelInfo, ProviderOpts } from "./types.ts";
 
@@ -34,6 +35,13 @@ export interface OpenAICompatFactoryOpts {
    * outright to layer per-model logic on top of this.
    */
   fastVariants?: Readonly<Record<string, string>>;
+  /**
+   * Ask the server to append a usage chunk to streamed responses
+   * (`stream_options.include_usage`). Default true: without it, streamed
+   * calls report no prompt tokens and proxies such as osp see zero input.
+   * Set false only for endpoints that reject `stream_options`.
+   */
+  includeUsage?: boolean;
 }
 
 const DEFAULT_CAPABILITY: ProviderCapability = {
@@ -76,6 +84,7 @@ export function createOpenAICompatProvider(opts: OpenAICompatFactoryOpts): LLMPr
         baseURL: providerOpts.baseURL ?? opts.baseURL,
         apiKey: providerOpts.apiKey,
         headers: providerOpts.extraHeaders,
+        includeUsage: opts.includeUsage ?? true,
       });
       return sdk.chatModel(modelId) as unknown as LanguageModel;
     },

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import type { OpenSeekMessage } from "@openseek/provider";
+import type { ContentBlock, OpenSeekMessage } from "@openseek/provider";
+import { translateChunk } from "../src/translate.ts";
 import type { AnyTool } from "@openseek/tool";
 import { convertToAiSdk, convertToolsToAiSdk } from "../src/index.ts";
+import { boundToolResult, MAX_TOOL_RESULT_CHARS } from "../src/tool-output.ts";
 
 describe("convertToAiSdk", () => {
   test("maps system + user text-only messages to plain string content", () => {
@@ -214,4 +216,48 @@ describe("convertToolsToAiSdk", () => {
     expect(approvals).toBe(0);
     expect(result).toEqual({ ok: true, text: "write:hello" });
   });
+});
+
+describe("P9: tool output size", () => {
+  test("a diff replays as its path, not both file versions", () => {
+    const out = convertToAiSdk([{ role: "tool", toolCallId: "a", content: [{ type: "tool_result", toolCallId: "a", result: { kind: "diff", before: "SECRET-BEFORE", after: "SECRET-AFTER", path: "p.ts" } }] }] as never);
+    const wire = JSON.stringify(out);
+    expect(wire).toContain("p.ts");
+    expect(wire).not.toContain("SECRET-");
+  });
+
+  test("oversized text and errors keep both ends and say what was cut; smaller and diff results are untouched", () => {
+    const big = `HEAD${"x".repeat(MAX_TOOL_RESULT_CHARS)}TAIL`;
+    const text = boundToolResult({ kind: "text", text: big }, "bash");
+    expect(text.kind === "text" && text.text.length).toBeLessThan(MAX_TOOL_RESULT_CHARS + 300);
+    expect(text.kind === "text" && text.text).toStartWith("HEAD");
+    expect(text.kind === "text" && text.text).toEndWith("TAIL");
+    expect(text.kind === "text" && text.text).toContain("bash output truncated");
+    const error = boundToolResult({ kind: "error", message: big }, "bash");
+    expect(error.kind === "error" && error.message.length).toBeLessThan(MAX_TOOL_RESULT_CHARS + 300);
+    expect(boundToolResult({ kind: "text", text: "ok" }, "bash")).toEqual({ kind: "text", text: "ok" });
+    const diff = { kind: "diff", before: "a", after: "b", path: "p" } as const;
+    expect(boundToolResult(diff, "edit")).toEqual(diff);
+  });
+});
+
+describe("replay for strict providers", () => {
+  const thread: OpenSeekMessage[] = [
+    { role: "assistant", content: [{ type: "tool_call", toolCallId: "c1", toolName: "read", args: { path: "a" }, providerMetadata: { google: { thoughtSignature: "SIG" } } }] },
+    { role: "tool", toolCallId: "c1", content: [{ type: "tool_result", toolCallId: "c1", result: "x" }] },
+  ];
+  test("a tool result carries the name of its call (Gemini rejects an empty one)", () => {
+    const [, tool] = convertToAiSdk(thread) as Array<{ content: Array<{ toolName: string }> }>;
+    expect(tool?.content[0]?.toolName).toBe("read");
+  });
+  test("a tool call keeps its provider metadata (Gemini requires its thought signature back)", () => {
+    const [call] = convertToAiSdk(thread) as Array<{ content: Array<{ providerOptions: unknown }> }>;
+    expect(call?.content[0]?.providerOptions).toEqual({ google: { thoughtSignature: "SIG" } });
+  });
+});
+
+test("translateChunk keeps a tool call's provider metadata in the conversation", () => {
+  const blocks: ContentBlock[] = [];
+  translateChunk({ type: "tool-call", toolCallId: "c", toolName: "read", input: {}, providerMetadata: { google: { thoughtSignature: "S" } } }, blocks, new Map());
+  expect(blocks[0]).toMatchObject({ providerMetadata: { google: { thoughtSignature: "S" } } });
 });

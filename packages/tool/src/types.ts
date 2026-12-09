@@ -1,3 +1,4 @@
+import type { McpRouter } from "@openseek/mcp";
 import type { ZodTypeAny, infer as zInfer } from "zod";
 
 export type ToolMode = "plan" | "agent" | "yolo";
@@ -22,6 +23,8 @@ export interface ToolContext {
   cwd: string;
   mode: ToolMode;
   log: ToolLogger;
+  /** This run's MCP servers; when unset, MCP tools use the process-wide router (setMcpRouter). */
+  mcp?: McpRouter;
 }
 
 export type ToolResult =

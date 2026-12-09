@@ -12,6 +12,8 @@ const session: Command = {
       `mode: ${s.mode ?? "agent"}`,
       `effort: ${s.effort ?? "medium"}`,
       `messages: ${s.messages?.length ?? 0}`,
+      ...(ctx.state?.sessionId ? [`id: ${String(ctx.state.sessionId)}`] : []),
+      ...(ctx.state?.sessionTitle ? [`title: ${String(ctx.state.sessionTitle)}`] : []),
     ];
     return { kind: "text", payload: { text: lines.join("\n"), data: s } };
   },

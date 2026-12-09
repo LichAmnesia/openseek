@@ -2,18 +2,11 @@ import type { Command, CommandResult } from "../types.ts";
 
 const share: Command = {
   name: "share",
-  description: "Print a shareable transcript of the current session.",
+  description: "Share this session as a local Markdown file (no cloud) and print its path.",
   category: "session",
   isStub: false,
-  async handle(ctx): Promise<CommandResult> {
-    const count = ctx.session?.messages?.length ?? 0;
-    return {
-      kind: "text",
-      payload: {
-        text: `share link not configured; ${count} message(s) available for export.`,
-        data: { messageCount: count },
-      },
-    };
+  async handle(): Promise<CommandResult> {
+    return { kind: "action", payload: { action: "share-session" } };
   },
 };
 

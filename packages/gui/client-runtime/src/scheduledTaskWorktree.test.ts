@@ -1,0 +1,14 @@
+// Adapted from pingdotgg/t3code packages/client-runtime/src/scheduledTaskWorktree.test.ts@962ed9cb (MIT). See NOTICE.
+import { expect, it } from "vite-plus/test";
+
+import { scheduledTaskWorktreeBaseRef } from "./scheduledTaskWorktree.ts";
+
+const ref = (name: string, isDefault = false) => ({ name, isDefault });
+
+it("keeps a picked base and otherwise uses the project's default branch", () => {
+  expect(scheduledTaskWorktreeBaseRef(" release ", [ref("master", true)])).toBe("release");
+  expect(scheduledTaskWorktreeBaseRef("feat\u00a0", [ref("main", true)])).toBe("feat\u00a0");
+  expect(scheduledTaskWorktreeBaseRef("\u00a0", [ref("main", true)])).toBe("\u00a0");
+  expect(scheduledTaskWorktreeBaseRef("", [ref("feature"), ref("master", true)])).toBe("master");
+  expect(scheduledTaskWorktreeBaseRef(" ", [ref("origin/develop", true)])).toBe("origin/develop");
+});

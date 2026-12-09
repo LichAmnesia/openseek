@@ -4,28 +4,33 @@
 //   POST   /v1/threads                   create thread
 //   GET    /v1/threads/:id               read thread
 //   DELETE /v1/threads/:id               drop thread
-//   POST   /v1/threads/:id/messages      submit message → SSE stream
+//   POST   /v1/threads/:id/messages      run an agent turn → SSE stream
 //   GET    /v1/usage?group_by=...        usage aggregation from sqlite
 //   GET    /healthz                      liveness probe
 //
-// We intentionally keep all in-flight thread state in-memory (a small Map).
-// Persistent usage history sits in the existing tool sqlite-store under the
+// Threads persist through a ThreadStore (SQLite by default, see
+// thread-store.ts) so a server restart keeps them. Persistent usage history sits in the existing tool sqlite-store under the
 // `task` namespace — `task_create` already writes there per turn so we just
 // aggregate.
 
+import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
   getDefaultTaskStore,
   type TaskStore,
 } from "@openseek/tool";
-import type {
-  ServerConfig,
-  ThreadRecord,
-  UsageBucket,
-  UsageGroupBy,
-  UsageResponse,
+import {
+  isLoopbackHostname,
+  resolveServerConfig,
+  type ServerConfig,
+  type ThreadRecord,
+  type UsageBucket,
+  type UsageGroupBy,
+  type UsageResponse,
 } from "./types.ts";
+import { createThreadStore, type ThreadStore } from "./thread-store.ts";
+import { parseTurnRequest, runThreadTurn } from "./turn.ts";
 
 const ALLOWED_GROUP_BY: UsageGroupBy[] = ["day", "model", "provider", "thread"];
 
@@ -34,13 +39,22 @@ export interface AppDeps {
   taskStore?: TaskStore;
   /** Inject id generator for deterministic tests. */
   idGen?: () => string;
+  /** Override thread store (tests). */
+  threadStore?: ThreadStore;
+  /** SSE keep-alive period (tests). */
+  heartbeatMs?: number;
 }
 
+const DEFAULT_HEARTBEAT_MS = 15_000;
+
 export function createApp(cfg: ServerConfig = {}, deps: AppDeps = {}): Hono {
-  const threads = new Map<string, ThreadRecord>();
+  const threads = deps.threadStore ?? createThreadStore(cfg.threadsDb);
   const taskStore = deps.taskStore ?? cfg.taskStore ?? getDefaultTaskStore();
-  const corsOrigins = cfg.corsOrigins ?? ["*"];
+  const corsOrigins = resolveServerConfig(cfg).corsOrigins;
   const idGen = deps.idGen ?? defaultThreadId;
+  const heartbeatMs = deps.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+  /** Threads with a turn in flight; a second one would interleave their history. */
+  const busy = new Set<string>();
 
   const app = new Hono();
 
@@ -55,6 +69,22 @@ export function createApp(cfg: ServerConfig = {}, deps: AppDeps = {}): Hono {
     await next();
   });
 
+  // CORS only stops a browser reading the reply, and these routes can run tools,
+  // so refuse foreign pages (Origin) and DNS rebinding (Host) before doing anything.
+  app.use("/v1/*", async (c, next) => {
+    if (cfg.authToken && !tokenMatches(c.req.header("Authorization"), cfg.authToken)) {
+      return c.json({ error: "missing or invalid bearer token" }, 401);
+    }
+    if (cfg.agent) {
+      const origin = c.req.header("Origin");
+      if (origin && !pickAllowed(origin, corsOrigins)) return c.json({ error: `origin not allowed: ${origin}` }, 403);
+      if (!cfg.authToken && !isLoopbackHostname(new URL(c.req.url).hostname)) {
+        return c.json({ error: "without a token this API only answers on a loopback host" }, 403);
+      }
+    }
+    await next();
+  });
+
   app.get("/healthz", (c) => c.json({ ok: true, ts: new Date().toISOString() }));
 
   app.post("/v1/threads", (c) => {
@@ -65,7 +95,7 @@ export function createApp(cfg: ServerConfig = {}, deps: AppDeps = {}): Hono {
       messages: [],
       usage: { totalIn: 0, totalOut: 0, cacheCreation: 0, cacheRead: 0 },
     };
-    threads.set(id, record);
+    threads.save(record);
     return c.json({ threadId: id, createdAt: record.createdAt }, 201);
   });
 
@@ -84,25 +114,34 @@ export function createApp(cfg: ServerConfig = {}, deps: AppDeps = {}): Hono {
     const id = c.req.param("id");
     const t = threads.get(id);
     if (!t) return c.json({ error: "thread not found" }, 404);
+    const agent = cfg.agent;
+    if (!agent) return c.json({ error: `agent not configured${cfg.agentUnavailable ? `: ${cfg.agentUnavailable}` : ""}` }, 503);
     let body: unknown;
     try {
       body = await c.req.json();
     } catch {
       return c.json({ error: "invalid JSON body" }, 400);
     }
-    const text = extractText(body);
-    if (!text) return c.json({ error: "missing 'text' field" }, 400);
-    t.messages.push({ role: "user", text, at: new Date().toISOString() });
+    const req = parseTurnRequest(body, agent);
+    if ("error" in req) return c.json({ error: req.error }, 400);
+    if (busy.has(id)) return c.json({ error: "a turn is already running on this thread" }, 409);
+    busy.add(id);
 
     return streamSSE(c, async (s) => {
-      // Emit a small canned stream. Real wiring to runSession is deferred to
-      // the cli — keeping the server protocol-pure for v0.6 acceptance.
-      await s.writeSSE({ event: "thread.id", data: id });
-      await s.writeSSE({ event: "message.delta", data: `echo:${text}` });
-      const reply = `ack:${text}`;
-      t.messages.push({ role: "assistant", text: reply, at: new Date().toISOString() });
-      await s.writeSSE({ event: "message.complete", data: reply });
-      await s.writeSSE({ event: "done", data: "[DONE]" });
+      const ctl = new AbortController();
+      s.onAbort(() => ctl.abort());
+      // Comment frames: proxies and clients must not read a slow model as a dead stream.
+      const heartbeat = setInterval(() => void s.write(": ping\n\n"), heartbeatMs);
+      try {
+        await s.writeSSE({ event: "thread.id", data: id });
+        for await (const f of runThreadTurn(t, req, agent, ctl.signal, (x) => threads.save(x))) {
+          await s.writeSSE(f);
+        }
+        await s.writeSSE({ event: "done", data: "[DONE]" });
+      } finally {
+        clearInterval(heartbeat);
+        busy.delete(id);
+      }
     });
   });
 
@@ -123,11 +162,10 @@ function defaultThreadId(): string {
   return `th_${Date.now().toString(36)}_${rand}`;
 }
 
-function extractText(body: unknown): string | null {
-  if (typeof body !== "object" || body === null) return null;
-  const rec = body as Record<string, unknown>;
-  if (typeof rec.text === "string" && rec.text.trim().length > 0) return rec.text;
-  return null;
+function tokenMatches(header: string | undefined, token: string): boolean {
+  const given = Buffer.from(header ?? "");
+  const want = Buffer.from(`Bearer ${token}`);
+  return given.length === want.length && timingSafeEqual(given, want);
 }
 
 function isUsageGroupBy(s: string): s is UsageGroupBy {

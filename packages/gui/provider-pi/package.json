@@ -1,0 +1,40 @@
+{
+  "name": "@openseek-gui/provider-pi",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": {
+      "types": "./src/client.ts",
+      "import": "./src/client.ts"
+    },
+    "./settings": {
+      "types": "./src/settings.ts",
+      "import": "./src/settings.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    },
+    "./server/usage": {
+      "types": "./src/server/usage.ts",
+      "import": "./src/server/usage.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../_root/vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@openseek-gui/contracts": "workspace:*",
+    "@openseek-gui/provider-core": "workspace:*",
+    "@openseek-gui/shared": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.0",
+    "@effect/vitest": "4.2.0",
+    "@openseek-gui/provider-testing": "workspace:*",
+    "@types/node": "24.12.4",
+    "vite-plus": "1.9.0"
+  }
+}

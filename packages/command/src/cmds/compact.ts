@@ -2,6 +2,7 @@ import type { Command, CommandResult } from "../types.ts";
 
 const compact: Command = {
   name: "compact",
+  aliases: ["summarize"],
   description: "Trigger a manual session-memory compaction pass to free context budget.",
   category: "session",
   isStub: false,

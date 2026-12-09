@@ -1,0 +1,55 @@
+// Adapted from pingdotgg/t3code apps/web/src/components/promptLinks/ThreadLinkPrompt.tsx@962ed9cb (MIT). See NOTICE.
+import type { ScopedThreadRef } from "@openseek-gui/contracts";
+import { withoutPromptLinkParams } from "@openseek-gui/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@openseek-gui/shared/promptLinksCopy";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import { msg } from "gt-react";
+import { useEffect } from "react";
+
+import { m } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
+import { isThreadRoutePathname } from "../../threadRoutes";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { placeLinkedPrompt } from "./linkedPrompt";
+
+const handledLinkKeys = new Set<string>();
+
+export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const navigate = useNavigate();
+  const location = useLocation({
+    select: (current) => ({
+      key: current.state.__TSR_key ?? current.href,
+      pathname: current.pathname,
+      search: current.searchStr,
+    }),
+    structuralSharing: true,
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- places a ?prompt link into the composer once per location and strips it from the URL via the router
+  useEffect(() => {
+    // A pending navigation shows the next location while the params still name this thread.
+    if (!isThreadRoutePathname(location.pathname, threadRef)) return;
+    if (!new URLSearchParams(location.search).has("prompt")) return;
+    if (!handledLinkKeys.has(location.key)) {
+      handledLinkKeys.add(location.key);
+      const parsed = parseThreadLinkPrompt(location.search, m, { locale: getFormattingLocale() });
+      if (!parsed.ok) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Could not open the linked prompt")),
+            description: parsed.error,
+          }),
+        );
+      } else if (parsed.value !== null) {
+        placeLinkedPrompt(threadRef, parsed.value);
+      }
+    }
+    void navigate({
+      href: `${location.pathname}${withoutPromptLinkParams(location.search)}`,
+      replace: true,
+    });
+  }, [location, navigate, threadRef]);
+
+  return null;
+}

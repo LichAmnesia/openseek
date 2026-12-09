@@ -32,4 +32,4 @@ export { connectStdio, makeHandle, setStdioSpawn } from "./stdio.ts";
 export { connectSSE } from "./sse.ts";
 export { connectWebSocket } from "./websocket.ts";
 export { createMcpRouter } from "./router.ts";
-export { loadMcpConfig } from "./config.ts";
+export { loadMcpConfig, setMcpServerDisabled } from "./config.ts";

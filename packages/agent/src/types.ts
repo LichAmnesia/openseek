@@ -3,6 +3,7 @@
 // sub-sessions on top of the v0.3 tool stubs.
 
 import type { LLMProvider, ProviderCapability } from "@openseek/provider";
+import type { ToolPolicy } from "@openseek/session";
 import type { AnyTool } from "@openseek/tool";
 
 /** Stub-friendly worker function for rlm_query fan-out. */
@@ -60,6 +61,8 @@ export interface AgentSpawnDeps {
   apiKey?: string;
   baseURL?: string;
   cwd?: string;
+  /** Parent's tool policy; sub-agents must not escape it (AGENT-RUNTIME.md C15). */
+  toolPolicy?: ToolPolicy;
 }
 
 /** Live handle returned by `spawnAgent` — caller awaits `result` or calls `abort`. */

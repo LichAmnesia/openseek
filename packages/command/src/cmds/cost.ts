@@ -6,7 +6,7 @@ import type { Command, CommandResult } from "../types.ts";
 // are `totalIn` / `totalOut` (cumulative across the session) — so /cost
 // always reported $0 regardless of how many turns had run. We now consume
 // the same shape the routing layer produces, and route through the real
-// per-model `estimateCost()` instead of a hardcoded $3/$15 placeholder.
+// per-model `estimateCost()` instead of a hardcoded $3/$15 estimate.
 interface UsageShape {
   totalIn?: number;
   totalOut?: number;

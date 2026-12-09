@@ -18,7 +18,7 @@
 // Missing files yield an empty list. Malformed JSON / shape errors are logged
 // and skipped — they should never crash startup.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -58,6 +58,7 @@ function parseEntry(name: string, raw: unknown, log: McpLogger): McpServerConfig
   if (isStringArray(r.args)) cfg.args = r.args;
   if (typeof r.url === "string") cfg.url = r.url;
   if (isStringRecord(r.env)) cfg.env = r.env;
+  if (r.disabled === true) cfg.disabled = true;
 
   if (cfg.transport === "stdio" && !cfg.command) {
     log.warn(`mcp config: stdio server ${name} missing command — skipped`);
@@ -104,20 +105,55 @@ export interface LoadOptions {
   /** Override $HOME (tests). */
   home?: string;
   logger?: McpLogger;
+  /** Also return servers marked `"disabled": true` (default: skip them). */
+  includeDisabled?: boolean;
+}
+
+function configPaths(opts: LoadOptions): { user: string; workspace: string | null } {
+  return {
+    user: join(opts.home ?? homedir(), ".openseek", "mcp.json"),
+    workspace: opts.workspace ? join(opts.workspace, ".openseek", "mcp.json") : null,
+  };
 }
 
 export function loadMcpConfig(opts: LoadOptions = {}): McpServerConfig[] {
   const log = opts.logger ?? noopMcpLogger;
-  const home = opts.home ?? homedir();
-  const userPath = join(home, ".openseek", "mcp.json");
-  const workspacePath = opts.workspace
-    ? join(opts.workspace, ".openseek", "mcp.json")
-    : null;
+  const { user: userPath, workspace: workspacePath } = configPaths(opts);
 
   const merged = new Map<string, McpServerConfig>();
   for (const c of readFile(userPath, log)) merged.set(c.name, c);
   if (workspacePath) {
     for (const c of readFile(workspacePath, log)) merged.set(c.name, c);
   }
-  return Array.from(merged.values());
+  const all = Array.from(merged.values());
+  return opts.includeDisabled ? all : all.filter((c) => !c.disabled);
+}
+
+/**
+ * Flip a server's `disabled` flag in the file that wins for that name
+ * (workspace over user). Returns the file written, or null when no config
+ * file defines the server.
+ */
+export function setMcpServerDisabled(
+  name: string,
+  disabled: boolean,
+  opts: LoadOptions = {},
+): string | null {
+  const { user, workspace } = configPaths(opts);
+  for (const path of [workspace, user]) {
+    if (!path || !existsSync(path)) continue;
+    let parsed: { servers?: Record<string, Record<string, unknown>> };
+    try {
+      parsed = JSON.parse(readFileSync(path, "utf8"));
+    } catch {
+      continue;
+    }
+    const entry = parsed.servers?.[name];
+    if (!entry) continue;
+    if (disabled) entry.disabled = true;
+    else delete entry.disabled;
+    writeFileSync(path, `${JSON.stringify(parsed, null, 2)}\n`);
+    return path;
+  }
+  return null;
 }

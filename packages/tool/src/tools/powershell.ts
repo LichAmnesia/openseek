@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tool, ToolResult } from "../types.ts";
+import { commandEnv } from "../run-bounded.ts";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -39,6 +40,7 @@ const powershell: Tool<typeof inputSchema> = {
     try {
       proc = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", input.command], {
         cwd: ctx.cwd,
+        env: commandEnv(),
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",

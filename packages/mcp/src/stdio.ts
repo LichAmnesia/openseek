@@ -4,11 +4,7 @@
 // We deliberately do NOT depend on @modelcontextprotocol/sdk — that package
 // targets Node, and the wire format is small enough to do directly.
 
-import {
-  DEFAULT_INITIALIZE_PARAMS,
-  JsonRpcClient,
-  LineFramer,
-} from "./jsonrpc.ts";
+import { DEFAULT_INITIALIZE_PARAMS, JsonRpcClient, LineFramer } from "./jsonrpc.ts";
 import {
   type McpCallResult,
   type McpClientHandle,
@@ -21,7 +17,7 @@ import {
 } from "./types.ts";
 
 interface SpawnedChild {
-  stdin: WritableStreamDefaultWriter<Uint8Array>;
+  stdin: Pick<WritableStreamDefaultWriter<Uint8Array>, "write" | "close">;
   stdoutReader: ReadableStreamDefaultReader<Uint8Array>;
   stderrReader: ReadableStreamDefaultReader<Uint8Array> | null;
   kill: () => void;
@@ -32,7 +28,8 @@ type SpawnAdapter = (config: McpServerConfig) => SpawnedChild;
 
 const utf8 = new TextDecoder();
 
-function defaultSpawn(config: McpServerConfig): SpawnedChild {
+/** The real spawn (exported for tests). */
+export function defaultSpawn(config: McpServerConfig): SpawnedChild {
   if (!config.command) {
     throw new Error(`stdio transport requires command (server=${config.name})`);
   }
@@ -47,9 +44,19 @@ function defaultSpawn(config: McpServerConfig): SpawnedChild {
     stdout: "pipe",
     stderr: "pipe",
     env: { ...process.env, ...(config.env ?? {}) },
+    ...(config.cwd ? { cwd: config.cwd } : {}),
   });
   return {
-    stdin: proc.stdin.getWriter(),
+    // Bun's stdin pipe is a FileSink, not a WritableStream: it has no getWriter().
+    stdin: {
+      write: async (chunk: Uint8Array) => {
+        proc.stdin.write(chunk);
+        await proc.stdin.flush();
+      },
+      close: async () => {
+        await proc.stdin.end();
+      },
+    },
     stdoutReader: proc.stdout.getReader(),
     stderrReader: proc.stderr?.getReader() ?? null,
     kill: () => proc.kill(),
@@ -132,7 +139,12 @@ export async function connectStdio(
   }
 
   // initialize handshake
-  await rpc.call("initialize", DEFAULT_INITIALIZE_PARAMS);
+  try {
+    await rpc.call("initialize", DEFAULT_INITIALIZE_PARAMS);
+  } catch (err) {
+    await close(); // Don't leave the child (and its pipes) running after a failed handshake.
+    throw err;
+  }
   rpc.notify("notifications/initialized");
 
   return makeHandle(config, rpc, close);

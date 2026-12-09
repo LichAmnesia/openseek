@@ -59,7 +59,7 @@ const webBrowser: Tool<typeof inputSchema> = {
       return { kind: "error", message: "web_browser evaluate requires script" };
     }
 
-    const router = getMcpRouter();
+    const router = ctx.mcp ?? getMcpRouter();
     const serverLabel = input.server ?? DEFAULT_SERVER;
     if (!router) {
       return {

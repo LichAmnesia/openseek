@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.4.14/schema.json",
   "files": {
-    "includes": ["**/*.ts", "**/*.tsx", "!dist/**", "!node_modules/**", "!**/*.txt"]
+    "includes": [
+      "**/*.ts",
+      "**/*.tsx",
+      "!dist/**",
+      "!node_modules/**",
+      "!packages/gui/**",
+      "!**/*.txt"
+    ]
   },
   "linter": {
     "enabled": true,

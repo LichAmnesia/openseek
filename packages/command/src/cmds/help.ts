@@ -1,6 +1,11 @@
 import type { Command, CommandCategory, CommandResult } from "../types.ts";
 
-type HelpRow = { name: string; description: string; category?: CommandCategory };
+type HelpRow = {
+  name: string;
+  description: string;
+  category?: CommandCategory;
+  aliases?: readonly string[];
+};
 
 const CATEGORY_ORDER: CommandCategory[] = [
   "session",
@@ -38,8 +43,11 @@ const help: Command = {
     const all = (ctx.state?.allCommands as HelpRow[] | undefined) ?? [];
 
     if (target !== undefined && target !== "all") {
-      const hit = all.find((c) => c.name === target);
-      if (hit) return { kind: "text", payload: { text: `/${hit.name} — ${hit.description}` } };
+      const hit = all.find((c) => c.name === target || c.aliases?.includes(target));
+      if (hit) {
+        const aliases = hit.aliases?.length ? ` (aliases: ${hit.aliases.map((a) => `/${a}`).join(", ")})` : "";
+        return { kind: "text", payload: { text: `/${hit.name} — ${hit.description}${aliases}` } };
+      }
       if ((CATEGORY_ORDER as string[]).includes(target)) {
         const rows = all.filter((c) => c.category === target);
         if (rows.length === 0) {

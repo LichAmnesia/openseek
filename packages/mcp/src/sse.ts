@@ -59,7 +59,7 @@ export async function connectSSE(
   const fetchFn = opts.fetchImpl ?? fetch;
 
   const res = await fetchFn(config.url, {
-    headers: { Accept: "text/event-stream" },
+    headers: { ...(config.headers ?? {}), Accept: "text/event-stream" },
   });
   if (!res.ok || !res.body) {
     throw new Error(`sse connect failed: HTTP ${res.status}`);
@@ -75,7 +75,7 @@ export async function connectSSE(
   const send = (msg: unknown): void => {
     fetchFn(postUrl, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...(config.headers ?? {}), "content-type": "application/json" },
       body: JSON.stringify(msg),
     }).catch((err) => log.warn(`mcp sse[${config.name}] post failed`, err));
   };

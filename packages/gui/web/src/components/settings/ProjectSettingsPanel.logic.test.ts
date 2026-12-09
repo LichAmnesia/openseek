@@ -1,0 +1,121 @@
+// Adapted from pingdotgg/t3code apps/web/src/components/settings/ProjectSettingsPanel.logic.test.ts@962ed9cb (MIT). See NOTICE.
+import { describe, expect, it } from "vite-plus/test";
+import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@openseek-gui/contracts";
+import { planProjectRemoval } from "@openseek-gui/client-runtime/state/projects";
+
+import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
+import type { Project } from "../../types";
+import { scopeProjectSettingsGroup } from "./ProjectSettingsPanel.logic";
+
+const localEnvironmentId = EnvironmentId.make("local");
+const remoteEnvironmentId = EnvironmentId.make("remote");
+const customIcon = { kind: "lucide", name: "cloud", color: "red" } as const;
+
+function makeProject(environmentId: EnvironmentId, overrides: Partial<Project> = {}): Project {
+  return {
+    environmentId,
+    id: ProjectId.make(`${environmentId}-project`),
+    title: "repo",
+    workspaceRoot: `/${environmentId}/repo`,
+    repositoryIdentity: {
+      canonicalKey: "github.com/owner/repo",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/owner/repo.git",
+      },
+      provider: SourceControlProviderKind.make("github"),
+      owner: "owner",
+      name: "repo",
+      displayName: "owner/repo",
+    },
+    defaultModelSelection: null,
+    faviconPath: null,
+    projectIcon: null,
+    scripts: [],
+    createdAt: "2026-07-01T00:00:00.000Z",
+    updatedAt: "2026-07-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function projectGroup(projects: Project[]) {
+  return buildSidebarProjectSnapshots({
+    projects,
+    settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+    primaryEnvironmentId: localEnvironmentId,
+    resolveEnvironmentLabel: (id) => id,
+  })[0]!;
+}
+
+describe("scopeProjectSettingsGroup", () => {
+  it.each([[remoteEnvironmentId, "local-project"]])(
+    "uses the complete selected checkout identity for %s/%s",
+    (environmentId, id) => {
+      const local = makeProject(localEnvironmentId, { projectIcon: customIcon });
+      const selected = makeProject(environmentId, {
+        id: ProjectId.make(id),
+        title: "Selected checkout",
+        workspaceRoot: "/selected/repo",
+        faviconPath: "selected.svg",
+        projectIcon: null,
+      });
+      const group = projectGroup([local, selected]);
+      const members = group.memberProjects.filter(
+        (member) => member.environmentId === selected.environmentId && member.id === selected.id,
+      );
+      const scoped = scopeProjectSettingsGroup(group, members);
+
+      expect(scoped).toMatchObject(selected);
+      expect(scoped.memberProjects).toBe(members);
+      expect(scoped.memberProjects).toMatchObject([selected]);
+      expect(group).toMatchObject(local);
+    },
+  );
+});
+
+describe("project removal confirmation", () => {
+  const local = {
+    id: ProjectId.make("shared-id"),
+    environmentId: EnvironmentId.make("local"),
+    title: "Repo",
+    workspaceRoot: "/work/repo",
+    environmentLabel: "Local",
+  };
+  const remote = {
+    ...local,
+    environmentId: EnvironmentId.make("remote"),
+    environmentLabel: "Remote",
+  };
+
+  const parentId = ThreadId.make("parent");
+  const listed = { rootThreadId: parentId, parentThreadId: null, relationshipToParent: null };
+  const child = { rootThreadId: parentId, parentThreadId: parentId };
+
+  it("limits a checkout's thread count to its listed threads in that environment and project", () => {
+    const plan = planProjectRemoval({
+      members: [local],
+      groupMemberCount: 2,
+      hasOtherMembers: false,
+      displayName: "Repo",
+      threads: [
+        { environmentId: local.environmentId, projectId: local.id, lineage: listed },
+        {
+          environmentId: local.environmentId,
+          projectId: local.id,
+          lineage: { ...child, relationshipToParent: "subagent" },
+        },
+        {
+          environmentId: local.environmentId,
+          projectId: local.id,
+          lineage: { ...child, relationshipToParent: "fork", sideChat: true },
+        },
+        { environmentId: remote.environmentId, projectId: remote.id, lineage: listed },
+      ],
+    });
+    expect(plan.projectThreads).toHaveLength(3);
+    expect(plan.confirmationMessage).toBe(
+      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from OpenSeek. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
+    );
+  });
+});

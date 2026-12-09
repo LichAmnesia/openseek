@@ -2,7 +2,9 @@
 // is in vertex-google.ts). Uses @ai-sdk/google-vertex/anthropic which speaks
 // the Anthropic Messages wire format under the hood.
 
-import { createVertexAnthropic } from "@ai-sdk/google-vertex/anthropic";
+// Loaded on first use: most setups never pick this provider, and its SDK is large to keep in
+// every process (the GUI server, the CLI) that only lists providers.
+const createVertexAnthropic = ((...args) => (require("@ai-sdk/google-vertex/anthropic") as typeof import("@ai-sdk/google-vertex/anthropic")).createVertexAnthropic(...args)) as typeof import("@ai-sdk/google-vertex/anthropic").createVertexAnthropic;
 import type { LanguageModel } from "ai";
 import type { LLMProvider, ProviderCapability, ProviderOpts } from "../types.ts";
 

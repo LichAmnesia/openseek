@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core IPC only. The sidecar is spawned from Rust, never from the web view.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

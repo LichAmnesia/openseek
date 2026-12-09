@@ -1,6 +1,6 @@
 # @openseek/server
 
-HTTP/SSE headless API (Hono + Bun adapter)
+HTTP/SSE headless API (Hono + Bun adapter). Threads run real agent turns; the contract is in [docs/RUNTIME_API.md](../../docs/RUNTIME_API.md). The CLI passes the provider and tools in through `ServerConfig.agent` (`packages/cli/src/serve.ts`).
 ## Layer rule
 
 This package may import from:

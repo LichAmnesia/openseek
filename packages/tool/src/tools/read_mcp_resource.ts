@@ -23,7 +23,7 @@ const readMcpResource: Tool<typeof inputSchema> = {
   inputSchema,
   permission: "auto",
   async call(input: ReadMcpResourceInput, ctx): Promise<ToolResult> {
-    const router = getMcpRouter();
+    const router = ctx.mcp ?? getMcpRouter();
     if (!router) {
       return { kind: "error", message: "mcp router not configured" };
     }

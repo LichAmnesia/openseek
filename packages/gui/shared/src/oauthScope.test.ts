@@ -1,0 +1,31 @@
+// Adapted from pingdotgg/t3code packages/shared/src/oauthScope.test.ts@962ed9cb (MIT). See NOTICE.
+import { describe, expect, it } from "vite-plus/test";
+
+import { encodeOAuthScope, parseAllowedOAuthScope, parseOAuthScope } from "./oauthScope.ts";
+
+describe("OAuth scopes", () => {
+  it("parses an RFC 6749 space-delimited scope set without duplicating permissions", () => {
+    expect(parseOAuthScope("orchestration:read access:write orchestration:read")).toEqual([
+      "orchestration:read",
+      "access:write",
+    ]);
+  });
+
+  it("encodes and restricts requested scopes to the allowed capability set", () => {
+    expect(encodeOAuthScope(["orchestration:read", "access:write"])).toBe(
+      "orchestration:read access:write",
+    );
+    expect(
+      parseAllowedOAuthScope({
+        value: "orchestration:read access:write",
+        allowedScopes: new Set(["orchestration:read", "access:write"] as const),
+      }),
+    ).toEqual(["orchestration:read", "access:write"]);
+    expect(
+      parseAllowedOAuthScope({
+        value: "orchestration:read relay:write",
+        allowedScopes: new Set(["orchestration:read", "access:write"] as const),
+      }),
+    ).toBeNull();
+  });
+});

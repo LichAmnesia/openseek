@@ -117,21 +117,24 @@ describe("runSession + lspRouter (G3.4)", () => {
         model: "mock-model",
         provider: "mock",
       };
-      await drain(
-        runSession(state, {
-          provider: provider(handle.model),
-          model: "mock-model",
-          tools: new Map([["edit", fakeEditTool]]),
-          capability: capability(),
-          signal: new AbortController().signal,
-          cwd: dir,
-          lspRouter: router,
-        }),
-      );
-      expect(calls).toEqual(["broken.ts"]);
-      const sys = state.messages.find((m) => m.role === "system");
-      expect(sys).toBeDefined();
-      const text = sys?.content[0]?.type === "text" ? sys.content[0].text : "";
+      const turnMessages: OpenSeekMessage[] = [];
+      for await (const ev of runSession(state, {
+        provider: provider(handle.model),
+        model: "mock-model",
+        tools: new Map([["edit", fakeEditTool]]),
+        capability: capability(),
+        signal: new AbortController().signal,
+        cwd: dir,
+        lspRouter: router,
+      })) {
+        if (ev.type === "assistant-turn") turnMessages.push(...ev.messages);
+      }
+      expect(calls).toEqual([join(dir, "broken.ts")]);
+      // Carried in the turn's history (hosts fold it in), not as a mid-history system message.
+      const last = turnMessages.at(-1);
+      expect(last?.role).toBe("user");
+      expect(turnMessages.some((m) => m.role === "system")).toBe(false);
+      const text = last?.content[0]?.type === "text" ? last.content[0].text : "";
       expect(text).toContain("**LSP**");
       expect(text).toContain("L3:1 error tsc TS2322: type mismatch");
     } finally {

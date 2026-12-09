@@ -8,12 +8,14 @@
 // The component intentionally OWNS no persistence — it calls
 // `props.onComplete(result)` and lets the caller decide where to write.
 
-import { Show, createMemo, createSignal, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, type JSX } from "solid-js";
 import { useKeyboard } from "@opentui/solid";
 import { defaultTheme } from "../theme.ts";
+import type { ProviderModelInfo } from "@openseek/provider";
 import {
   advanceStep,
   initialWizardState,
+  isLocalProvider,
   toResult,
   type WizardProviderInfo,
   type WizardResult,
@@ -49,6 +51,12 @@ export interface WizardProps {
   onComplete: (result: WizardResult) => void;
   /** Called when user aborts (Ctrl+C / Esc). */
   onCancel?: () => void;
+  /**
+   * Live model discovery for local providers: called with the entered base
+   * URL when the model step opens. Resolves to the server's models, or
+   * rejects with a readable error (the step then falls back to free text).
+   */
+  fetchModels?: (baseURL: string) => Promise<ProviderModelInfo[]>;
 }
 
 export function Wizard(props: WizardProps): JSX.Element {
@@ -75,6 +83,34 @@ export function Wizard(props: WizardProps): JSX.Element {
       props.onCancel?.();
     }
   });
+
+  // Local providers: ask the server which models it serves once the model
+  // step opens, so nobody has to type `qwen38-exl3-ple8` from memory.
+  const [discovered, setDiscovered] = createSignal<ProviderModelInfo[]>([]);
+  const [discoverNote, setDiscoverNote] = createSignal("");
+  createEffect(() => {
+    const s = state();
+    if (s.step !== "model" || !props.fetchModels || !isLocalProvider(s.provider, props.providers)) return;
+    const url = s.baseURL;
+    setDiscovered([]);
+    setDiscoverNote(`asking ${url} for its models…`);
+    props.fetchModels(url).then(
+      (models) => {
+        if (state().baseURL !== url) return;
+        setDiscovered(models);
+        setDiscoverNote(models.length > 0 ? `${models.length} model(s) served by ${url}` : `${url} lists no models — type the id`);
+      },
+      (err: unknown) => {
+        if (state().baseURL !== url) return;
+        setDiscoverNote(`could not list models (${err instanceof Error ? err.message : String(err)}) — type the id`);
+      },
+    );
+  });
+  const modelProvider = () => {
+    const p = providerById(props.providers, state().provider);
+    const list = discovered();
+    return p && list.length > 0 ? { ...p, availableModels: list, defaultModel: list[0]?.id ?? p.defaultModel } : p;
+  };
 
   const advance = () => {
     setState((s) => {
@@ -115,8 +151,11 @@ export function Wizard(props: WizardProps): JSX.Element {
           />
         </Show>
         <Show when={state().step === "model"}>
+          <Show when={discoverNote() !== "" && isLocalProvider(state().provider, props.providers)}>
+            <text fg={defaultTheme.dim}>{discoverNote()}</text>
+          </Show>
           <ModelStep
-            provider={() => providerById(props.providers, state().provider)}
+            provider={modelProvider}
             value={() => state().model}
             onChange={(v) => setState((s) => ({ ...s, model: v }))}
             onSubmit={advance}

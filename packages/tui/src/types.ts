@@ -39,6 +39,8 @@ export type TranscriptKind =
 interface TranscriptBase {
   /** Stable id used as For-loop key. */
   id: string;
+  /** Epoch ms when the row was added; shown by /timestamps. */
+  ts?: number;
 }
 
 export type TranscriptMessage =
@@ -61,6 +63,19 @@ export type TranscriptMessage =
   | (TranscriptBase & { kind: "system"; text: string })
   | (TranscriptBase & { kind: "error"; text: string })
   | (TranscriptBase & { kind: "cancelled"; text?: string });
+
+/** Which optional transcript content is visible. */
+export interface TranscriptDisplay {
+  thinking: boolean;
+  details: boolean;
+  timestamps: boolean;
+}
+
+/** `nonce` makes jumping to the same row twice still fire. */
+export interface ScrollTarget {
+  rowId: string;
+  nonce: number;
+}
 
 // ---------- type guards ----------
 
@@ -155,6 +170,10 @@ export interface TuiState {
   vimEnabled?: Accessor<boolean>;
   /** When vim is enabled, which sub-mode the input is in. */
   vimSubMode?: Accessor<"normal" | "insert">;
+  /** /thinking, /details, /timestamps toggles. Defaults to thinking + details on. */
+  display?: Accessor<TranscriptDisplay>;
+  /** Set by /timeline <n>: scroll this row into view when it changes. */
+  scrollTarget?: Accessor<ScrollTarget | null>;
 }
 
 /** Imperative actions surface. Caller (cli) implements them. */

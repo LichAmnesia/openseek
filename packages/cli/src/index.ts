@@ -12,21 +12,21 @@ import {
   type LLMProvider,
   type OpenSeekMessage,
 } from "@openseek/provider";
-import { defaultRegistry as defaultToolRegistry, setAgentSpawnDeps } from "@openseek/tool";
+import { defaultRegistry as defaultToolRegistry, getLspRouter, setAgentSpawnDeps } from "@openseek/tool";
+import { startMcp } from "./mcp-host.ts";
+import { drainStdout, installStdoutDrain } from "./stdout-drain.ts";
 import { runSession, type SessionState } from "@openseek/session";
 
-import { runWizard, type WizardStep } from "@openseek/tui";
-import { startServer } from "@openseek/server";
+import type { WizardStep } from "@openseek/tui";
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import rootPkg from "../../../package.json" with { type: "json" };
-
-import { HELP_TEXT, parseArgv, type ParsedArgv } from "./argv.ts";
-import { runDoctor } from "./doctor.ts";
+import { buildInfo, formatVersion } from "./build-info.ts";
+import { HELP_TEXT, parseArgv, suspiciousPrompt } from "./argv.ts";
+import { runDoctor, runDoctorProbe } from "./doctor.ts";
 import { runInteractive, type InteractiveOpts } from "./interactive.ts";
-import { buildWizardProviders } from "./runtime-switch.ts";
+import { buildWizardProviders, runSetupWizard } from "./runtime-switch.ts";
 import { shouldRunSetup } from "./setup-gate.ts";
 import { userMessage } from "./wire.ts";
 import {
@@ -36,8 +36,10 @@ import {
   providerRequiresBaseURL,
 } from "./provider-auth.ts";
 
+const MCP_CONNECT_WAIT_MS = 5000;
+
 export const PACKAGE_NAME = "@openseek/cli";
-export const VERSION: string = (rootPkg as { version: string }).version;
+export const VERSION: string = buildInfo().version;
 
 export interface RunResult {
   /** 0 on clean exit, non-zero for errors. */
@@ -49,11 +51,33 @@ export interface RunResult {
  * itself so tests can drive it.
  */
 export async function runOpenseek(argv: string[]): Promise<RunResult> {
+  // `openseek agent …` has its own flag grammar; route before the main parser
+  // (and before the setup wizard) so workers never block on interactive setup.
+  if (argv[0] === "fleet") {
+    const { runFleetCli } = await import("./fleet-cli.ts");
+    return { exitCode: await runFleetCli(argv.slice(1)) };
+  }
+  if (argv[0] === "local") {
+    const { runLocalSetup } = await import("./local-setup.ts");
+    return { exitCode: await runLocalSetup(argv.slice(1)) };
+  }
+  if (argv[0] === "agent") {
+    const { runAgentCli } = await import("./agent-cli.ts");
+    return { exitCode: await runAgentCli(argv.slice(1)) };
+  }
+  if (argv[0] === "gui") {
+    const { runGuiCli } = await import("./gui.ts");
+    return { exitCode: await runGuiCli(argv.slice(1)) };
+  }
+  if (argv[0] === "acp") {
+    const { runAcpCli } = await import("./acp-cli.ts");
+    return { exitCode: await runAcpCli(argv.slice(1)) };
+  }
   const args = parseArgv(argv);
   const workspace = process.cwd();
 
   if (args.version) {
-    console.log(`openseek ${VERSION}`);
+    console.log(formatVersion());
     return { exitCode: 0 };
   }
   if (args.help) {
@@ -62,11 +86,14 @@ export async function runOpenseek(argv: string[]): Promise<RunResult> {
   }
 
   if (args.subcommand === "serve") {
-    return await runServe(args);
+    const { runServe } = await import("./serve.ts");
+    return await runServe(args, loadCliConfig(workspace), loadAgentsContext(workspace), workspace);
   }
 
   if (args.subcommand === "doctor") {
-    return runDoctor(workspace);
+    const result = runDoctor(workspace);
+    const healthy = await runDoctorProbe(workspace);
+    return healthy ? result : { exitCode: 1 };
   }
 
   // Subcommands that ALWAYS run the wizard, then exit (no TUI loop after).
@@ -77,7 +104,7 @@ export async function runOpenseek(argv: string[]): Promise<RunResult> {
   let config = loadCliConfig(workspace);
 
   if (shouldRunSetup({ config, args, isTTY: Boolean(process.stdin.isTTY) })) {
-    const result = await runWizard({
+    const result = await runSetupWizard({
       providers: buildWizardProviders(),
       initial: { provider: config.provider, model: config.model, baseURL: config.baseURL },
     });
@@ -102,6 +129,11 @@ export async function runOpenseek(argv: string[]): Promise<RunResult> {
   const provider = getProvider(providerId) ?? defaultProvider();
 
   if (args.prompt !== undefined) {
+    const suspicious = suspiciousPrompt(args);
+    if (suspicious) {
+      console.error(`error: ${suspicious}`);
+      return { exitCode: 2 };
+    }
     return await runOneShot({
       provider,
       modelId,
@@ -204,7 +236,7 @@ export function buildSubcommandSavePayload(args: {
 async function runWizardSubcommand(name: "setup" | "model", workspace: string): Promise<RunResult> {
   const config = loadCliConfig(workspace);
   const initialStep: WizardStep = name === "model" ? "model" : "provider";
-  const result = await runWizard({
+  const result = await runSetupWizard({
     providers: buildWizardProviders(),
     initial: {
       provider: config.provider,
@@ -313,7 +345,7 @@ export function buildOneShotMessages(
  * AGENTS.md into the task workdir and expects the agent to read it. Returns
  * null when absent or empty.
  */
-function loadAgentsContext(cwd: string): string | null {
+export function loadAgentsContext(cwd: string): string | null {
   try {
     const p = join(cwd, "AGENTS.md");
     if (!existsSync(p)) return null;
@@ -376,6 +408,9 @@ async function runOneShot(opts: OneShotOpts): Promise<RunResult> {
   let status: "completed" | "failed" | "cancelled" = "completed";
   let exitCode = 0;
 
+  const mcp = startMcp(opts.cwd);
+  await Promise.race([mcp.ready, Bun.sleep(MCP_CONNECT_WAIT_MS)]);
+
   for await (const evt of runSession(state, {
     provider: opts.provider,
     model: opts.modelId,
@@ -386,6 +421,7 @@ async function runOneShot(opts: OneShotOpts): Promise<RunResult> {
     cwd: opts.cwd,
     signal: ctl.signal,
     maxSteps: opts.maxSteps ?? ONE_SHOT_MAX_STEPS,
+    lspRouter: getLspRouter(),
   })) {
     if (json) {
       switch (evt.type) {
@@ -453,35 +489,14 @@ async function runOneShot(opts: OneShotOpts): Promise<RunResult> {
     }
   }
 
+  await mcp.close();
   if (json) emit({ type: "done", status, sessionID: "" });
   return { exitCode };
 }
 
-async function runServe(args: ParsedArgv): Promise<RunResult> {
-  if (!args.serveHttp) {
-    console.error("error: only --http transport supported (try `openseek serve --http`)");
-    return { exitCode: 2 };
-  }
-  const handle = startServer({
-    port: args.port,
-    host: args.host,
-  });
-  console.log(`[openseek] HTTP/SSE server listening on http://${handle.host}:${handle.port}`);
-  console.log("  POST /v1/threads");
-  console.log("  POST /v1/threads/:id/messages   (SSE)");
-  console.log("  GET  /v1/usage?group_by=day|model|provider|thread");
-  console.log("  GET  /healthz");
-  return await new Promise<RunResult>((resolve) => {
-    const shutdown = async () => {
-      await handle.stop();
-      resolve({ exitCode: 0 });
-    };
-    process.on("SIGINT", () => void shutdown());
-    process.on("SIGTERM", () => void shutdown());
-  });
-}
-
 if (import.meta.main) {
+  installStdoutDrain();
   const result = await runOpenseek(process.argv.slice(2));
+  await drainStdout();
   process.exit(result.exitCode);
 }

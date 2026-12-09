@@ -62,6 +62,7 @@ import {
   type SlashCommandSpec,
 } from "./slash-command.ts";
 import { defaultTheme } from "./theme.ts";
+import { rowElementId } from "./transcript-display.ts";
 import type {
   ReasoningEffort,
   TuiActions,
@@ -117,6 +118,12 @@ export function App(props: AppProps): JSX.Element {
     }
   });
 
+  // /timeline <n>: the renderable id is stable across display toggles.
+  createEffect(() => {
+    const target = props.state.scrollTarget?.();
+    if (target) scrollBox?.scrollChildIntoView(rowElementId(target.rowId));
+  });
+
   onMount(() => {
     const ms = props.splashMs ?? DEFAULT_SPLASH_MS;
     if (ms <= 0) {
@@ -141,11 +148,16 @@ export function App(props: AppProps): JSX.Element {
     const pendingApproval = props.state.approval?.();
     if (pendingApproval && !evt.ctrl && !evt.meta) {
       const name = evt.name.toLowerCase();
+      // preventDefault, not just return: global useKeyboard listeners run
+      // BEFORE the focused input renderable, which still receives the key
+      // unless the event is marked handled (else "n" leaks into the composer).
       if (name === "y") {
+        evt.preventDefault();
         props.actions.onApprovalDecision?.(true);
         return;
       }
       if (name === "n" || name === "escape") {
+        evt.preventDefault();
         props.actions.onApprovalDecision?.(false);
         return;
       }
@@ -155,17 +167,19 @@ export function App(props: AppProps): JSX.Element {
     // intercept here (not in Composer keyBindings) because opentui's
     // keyBindings prop maps to action names whose handlers must be
     // registered on the renderable; reaching back to a Solid signal from
-    // there is awkward. The App-level useKeyboard already runs before the
-    // input consumes printable chars (because we early-return), so `i`
-    // and `Escape` flip mode without leaking into the buffer.
+    // there is awkward. The App-level useKeyboard runs before the input, and
+    // preventDefault() makes the input skip the key, so `i` and `Escape`
+    // flip mode without leaking into the buffer.
     const vimOn = props.state.vimEnabled?.() ?? false;
     if (vimOn && !evt.ctrl && !evt.meta) {
       const sub = props.state.vimSubMode?.() ?? "insert";
       if (sub === "insert" && evt.name === "escape") {
+        evt.preventDefault();
         props.actions.onVimSubModeChange?.("normal");
         return;
       }
       if (sub === "normal" && (evt.name === "i" || evt.name === "a")) {
+        evt.preventDefault();
         props.actions.onVimSubModeChange?.("insert");
         return;
       }
@@ -346,7 +360,11 @@ function MainLayout(props: MainLayoutProps): JSX.Element {
         configSource={() => props.state.configSource?.()}
         status={props.state.status}
       />
-      <Transcript messages={props.state.messages} scrollRef={props.scrollRef} />
+      <Transcript
+        messages={props.state.messages}
+        scrollRef={props.scrollRef}
+        display={props.state.display}
+      />
       <Show when={props.state.approval?.() ?? null}>
         {(approval: Accessor<ToolApprovalState>) => (
           <ApprovalBar

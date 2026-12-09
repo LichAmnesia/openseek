@@ -33,4 +33,21 @@ export type LspProbe = (filePath: string) => Promise<LspDiagnostic[]>;
  */
 export interface LspRouter {
   probe: LspProbe;
+  /** Same probe, plus why it may be empty (not installed vs. really clean). */
+  probeDetailed?: (filePath: string) => Promise<LspDetailedResult>;
+}
+
+export interface LspStatus {
+  /** ok = the server answered; failed = it is on PATH but gave no usable answer. */
+  state: "ok" | "not-installed" | "unsupported" | "failed";
+  server?: string;
+  /** How to install it. */
+  hint?: string;
+  /** Machine-ish failure reason, e.g. "timeout" / "server-exit". */
+  detail?: string;
+}
+
+export interface LspDetailedResult {
+  diagnostics: LspDiagnostic[];
+  status: LspStatus;
 }

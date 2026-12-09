@@ -1,0 +1,33 @@
+{
+  "name": "@openseek-gui/secret-provider-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./shared/definition": {
+      "types": "./src/shared/definition.ts",
+      "import": "./src/shared/definition.ts"
+    },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
+    },
+    "./server/SecretResolver": {
+      "types": "./src/server/SecretResolver.ts",
+      "import": "./src/server/SecretResolver.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../_root/vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@openseek-gui/contracts": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.0",
+    "@effect/vitest": "4.2.0",
+    "@types/node": "24.12.4",
+    "vite-plus": "1.9.0"
+  }
+}

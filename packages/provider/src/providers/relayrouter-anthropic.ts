@@ -14,7 +14,8 @@
 // cache_control breakpoints with the proper wire shape instead of an
 // openai-compat reshape.
 
-import { createAnthropic } from "@ai-sdk/anthropic";
+// Loaded on first use, so processes that only list providers do not hold the SDK.
+const createAnthropic = ((...args) => (require("@ai-sdk/anthropic") as typeof import("@ai-sdk/anthropic")).createAnthropic(...args)) as typeof import("@ai-sdk/anthropic").createAnthropic;
 import type { LanguageModel } from "ai";
 import type {
   LLMProvider,

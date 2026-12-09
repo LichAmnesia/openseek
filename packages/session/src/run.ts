@@ -14,19 +14,24 @@
 //   * No fallback retries — surface errors via {type:"error"}.
 
 import { streamText, stepCountIs, type LanguageModelUsage } from "ai";
-import { formatDiagnostics, type LspDiagnostic } from "@openseek/lsp";
+import { formatDiagnostics, type LspDiagnostic, type LspRouter } from "@openseek/lsp";
+import { isAbsolute, resolve } from "node:path";
 import { replayReasoning, type ContentBlock } from "@openseek/provider";
 import type { ToolContext, ToolResult } from "@openseek/tool";
+import { boundToolResult } from "./tool-output.ts";
 import { noopLogger } from "@openseek/tool";
 import { microCompact } from "./compact/micro.ts";
 import { buildProviderOptions, toUsageSnapshot } from "./effort.ts";
 import { filterToolsByMode } from "./mode-gate.ts";
-import { synthesizeTurnMessages } from "./synthesize-turn.ts";
+import { completedToolSteps, synthesizeTurnMessages } from "./synthesize-turn.ts";
 import { convertToAiSdk, convertToolsToAiSdk, splitSystemPrefix } from "./transform.ts";
 import { isAbort, snapshotPartial, translateChunk } from "./translate.ts";
 import type { RunOptions, SessionState, StreamEvent } from "./types.ts";
 
 const DEFAULT_MAX_STEPS = 12;
+
+/** ai-SDK stream parts that carry no model output (`start*` arrive before the server has answered anything). */
+const NON_OUTPUT_CHUNKS = new Set(["start", "start-step", "error", "abort"]);
 
 /**
  * T1: defensive strip of any Anthropic-style `cache_control` field that
@@ -100,6 +105,7 @@ export async function* runSession(
     cwd: opts.cwd ?? process.cwd(),
     mode: state.mode,
     log: noopLogger,
+    ...(opts.mcpRouter ? { mcp: opts.mcpRouter } : {}),
   };
 
   // Plan mode strips deny-in-plan tools so the model never sees write/edit
@@ -117,6 +123,7 @@ export async function* runSession(
   const aiTools = convertToolsToAiSdk(gatedTools, {
     ctx,
     approveToolCall: opts.approveToolCall,
+    toolPolicy: opts.toolPolicy,
     onResult: (entry) => {
       resultIndex.set(entry.id, entry.result);
       if (
@@ -136,6 +143,7 @@ export async function* runSession(
   let usage: LanguageModelUsage | undefined;
   let cancelled = false;
   let errored = false;
+  let sawOutput = false;
 
   // 4. Kick off ai-SDK streamText. Provider's createClient gives us a
   //    LanguageModelV3 instance; ai-SDK handles the tool-loop internally
@@ -152,6 +160,7 @@ export async function* runSession(
       model: opts.provider.createClient(opts.model, {
         apiKey: opts.apiKey ?? "",
         baseURL: opts.baseURL,
+        ...(opts.extraHeaders ? { extraHeaders: opts.extraHeaders } : {}),
       } as any) as any,
       ...(system.length > 0 ? { system } : {}),
       messages: convertToAiSdk(rest),
@@ -183,6 +192,10 @@ export async function* runSession(
       }
       // biome-ignore lint/suspicious/noExplicitAny: TextStreamPart is a wide union; we tag-narrow below.
       const chunk = raw as any;
+      if (!sawOutput && !NON_OUTPUT_CHUNKS.has(chunk?.type)) {
+        sawOutput = true;
+        opts.onFirstOutput?.();
+      }
       const events = translateChunk(chunk, assistantBlocks, resultIndex);
       for (const ev of events) {
         if (ev.type === "finish") usage = ev.usage;
@@ -195,6 +208,9 @@ export async function* runSession(
       if (chunk?.type === "error") {
         errored = true;
         yield { type: "error", err: chunk.error };
+        // A tool from this step may still be running; its side effects will land
+        // either way, so wait for its result rather than lose track of it.
+        if (opts.keepCompletedOnError) continue;
         break;
       }
       if (chunk?.type === "tool-error") {
@@ -202,10 +218,10 @@ export async function* runSession(
         // miss the failure even though ai-SDK split it into a separate chunk.
         const id: string = chunk.toolCallId;
         const real = resultIndex.get(id);
-        const result: ToolResult = real ?? {
+        const result: ToolResult = real ?? boundToolResult({
           kind: "error",
           message: typeof chunk.error === "string" ? chunk.error : String(chunk.error),
-        };
+        }, chunk.toolName);
         assistantBlocks.push({
           type: "tool_result",
           toolCallId: id,
@@ -222,8 +238,8 @@ export async function* runSession(
     if (isAbort(err) || opts.signal.aborted) {
       cancelled = true;
     } else {
+      errored = true;
       yield { type: "error", err };
-      return;
     }
   }
 
@@ -245,7 +261,23 @@ export async function* runSession(
     return;
   }
 
-  if (errored) return;
+  if (errored) {
+    if (opts.keepCompletedOnError) {
+      const completed = completedToolSteps(turnMessages);
+      if (completed.length > 0) yield { type: "assistant-turn", messages: completed };
+    }
+    return;
+  }
+
+  // LSP feedback hook (G3.4): probe each edit-touched file and carry the
+  // diagnostics in this turn's wire history as a user note, so every host that
+  // folds assistant-turn into its history (TUI, one-shot, HTTP) sends them on
+  // the next request. Not a mid-history `system` message: chat templates such
+  // as Qwen's reject those. Best-effort and time-boxed; never blocks turn-end.
+  if (opts.lspRouter && lspFiles.size > 0) {
+    const note = await lspNote(opts.lspRouter, [...lspFiles], opts.cwd ?? process.cwd());
+    if (note) turnMessages.push({ role: "user", content: [{ type: "text", text: note }] });
+  }
 
   if (turnMessages.length > 0) yield { type: "assistant-turn", messages: turnMessages };
 
@@ -270,32 +302,30 @@ export async function* runSession(
     state.messages = compacted.messages;
   }
 
-  // LSP feedback hook (G3.4): for each edit-touched file, run the router's
-  // probe and append a `system` message with the formatted diagnostics so
-  // the next assistant turn sees them as a system note. Best-effort —
-  // probe failures are swallowed and never block turn-end.
-  if (opts.lspRouter && lspFiles.size > 0) {
-    const allDiags: LspDiagnostic[] = [];
-    for (const file of lspFiles) {
-      try {
-        const diags = await opts.lspRouter.probe(file);
-        for (const d of diags) allDiags.push(d);
-      } catch {
-        // best-effort; ignore
-      }
-    }
-    if (allDiags.length > 0) {
-      const note = formatDiagnostics(allDiags);
-      if (note.length > 0) {
-        state.messages.push({
-          role: "system",
-          content: [{ type: "text", text: note }],
-        });
-      }
-    }
-  }
-
   // Successful turn: emit terminator. Usage may be undefined when the
   // upstream provider doesn't report it (e.g. mock streams).
   yield { type: "turn-end", usage };
+}
+
+const LSP_PROBE_BUDGET_MS = 30_000;
+
+async function lspNote(router: LspRouter, files: string[], cwd: string): Promise<string> {
+  const deadline = Date.now() + LSP_PROBE_BUDGET_MS;
+  const all: LspDiagnostic[] = [];
+  for (const file of files) {
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const out = new Promise<LspDiagnostic[]>((res) => {
+      timer = setTimeout(() => res([]), left);
+    });
+    try {
+      all.push(...(await Promise.race([router.probe(isAbsolute(file) ? file : resolve(cwd, file)), out])));
+    } catch {
+      // best-effort; ignore
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return all.length > 0 ? formatDiagnostics(all) : "";
 }

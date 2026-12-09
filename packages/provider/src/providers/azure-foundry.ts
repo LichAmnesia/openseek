@@ -3,7 +3,9 @@
 // format the SDK ultimately picks depends on the deployed model and is
 // outside this layer's concern.
 
-import { createAzure } from "@ai-sdk/azure";
+// Loaded on first use: most setups never pick this provider, and its SDK is large to keep in
+// every process (the GUI server, the CLI) that only lists providers.
+const createAzure = ((...args) => (require("@ai-sdk/azure") as typeof import("@ai-sdk/azure")).createAzure(...args)) as typeof import("@ai-sdk/azure").createAzure;
 import type { LanguageModel } from "ai";
 import type {
   LLMProvider,

@@ -49,13 +49,14 @@ const mcp: Tool<typeof inputSchema> = {
   inputSchema,
   permission: "auto",
   async call(input: McpInput, ctx): Promise<ToolResult> {
-    if (!injectedRouter) {
+    const router = ctx.mcp ?? injectedRouter;
+    if (!router) {
       return {
         kind: "error",
         message: "mcp router not configured (no servers attached)",
       };
     }
-    const handle = injectedRouter.get(input.server);
+    const handle = router.get(input.server);
     if (!handle) {
       return {
         kind: "error",

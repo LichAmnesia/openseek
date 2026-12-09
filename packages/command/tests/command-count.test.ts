@@ -1,40 +1,64 @@
 import { test, expect } from "bun:test";
-import { builtinCommands, defaultRegistry } from "../src/index.ts";
+import { builtinCommands, createRegistry, defaultRegistry, type Command } from "../src/index.ts";
 
-test("builtinCommands.length === 108", () => {
-  expect(builtinCommands.length).toBe(108);
+const TOTAL = 66;
+
+test(`builtinCommands.length === ${TOTAL}`, () => {
+  expect(builtinCommands.length).toBe(TOTAL);
 });
 
-test("all command names are unique", () => {
-  const names = builtinCommands.map((c) => c.name);
-  const set = new Set(names);
-  expect(set.size).toBe(108);
+test("all command names and aliases are unique", () => {
+  const names = builtinCommands.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  expect(new Set(names).size).toBe(names.length);
 });
 
-test("defaultRegistry returns 108 entries", () => {
+test(`defaultRegistry returns ${TOTAL} entries, aliases excluded`, () => {
+  expect(defaultRegistry().size()).toBe(TOTAL);
+});
+
+test("every built-in command is real", () => {
+  expect(builtinCommands.filter((c) => c.isStub).map((c) => c.name)).toEqual([]);
+});
+
+test("registry resolves aliases to the same command", () => {
   const reg = defaultRegistry();
-  expect(reg.size()).toBe(108);
-});
-
-test("real (non-stub) command count is at least 50", () => {
-  const real = builtinCommands.filter((c) => !c.isStub);
-  expect(real.length).toBeGreaterThanOrEqual(50);
-});
-
-test("ten categories covered with expected sizes", () => {
-  const counts: Record<string, number> = {};
-  for (const c of builtinCommands) {
-    counts[c.category] = (counts[c.category] ?? 0) + 1;
+  for (const [alias, name] of [
+    ["resume", "sessions"],
+    ["continue", "sessions"],
+    ["summarize", "compact"],
+    ["quit", "exit"],
+    ["q", "exit"],
+    ["models", "model"],
+    ["themes", "theme"],
+    ["mcps", "mcp"],
+    ["org", "account"],
+    ["toggle-thinking", "thinking"],
+    ["toggle-timestamps", "timestamps"],
+  ] as const) {
+    expect(reg.has(alias)).toBe(true);
+    expect(reg.get(alias)).toBe(reg.get(name));
   }
-  // SPEC.md §D — 12 / 15 / 8 / 10 / 12 / 10 / 10 / 10 / 8 / 13 = 108
-  expect(counts.session).toBe(12);
-  expect(counts.config).toBe(15);
-  expect(counts.auth).toBe(8);
-  expect(counts.tools).toBe(10);
-  expect(counts.git).toBe(12);
-  expect(counts.agent).toBe(10);
-  expect(counts.skills).toBe(10);
-  expect(counts.diagnostics).toBe(10);
-  expect(counts.ide).toBe(8);
-  expect(counts.advanced).toBe(13);
+  expect(reg.names()).not.toContain("resume");
+});
+
+test("registry rejects an alias that collides with a command", () => {
+  const base: Omit<Command, "name"> = {
+    description: "d",
+    category: "session",
+    isStub: false,
+    handle: async () => ({ kind: "text", payload: {} }),
+  };
+  expect(() =>
+    createRegistry([
+      { ...base, name: "a" },
+      { ...base, name: "b", aliases: ["a"] },
+    ]),
+  ).toThrow("already registered");
+});
+
+test("every category still has a command", () => {
+  const seen = new Set(builtinCommands.map((c) => c.category));
+  for (const cat of ["session", "config", "auth", "tools", "git", "agent", "skills", "diagnostics", "ide", "advanced"]) {
+    expect(seen.has(cat as never)).toBe(true);
+  }
 });

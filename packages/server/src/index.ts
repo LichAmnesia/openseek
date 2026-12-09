@@ -4,12 +4,14 @@
 export const PACKAGE_NAME = "@openseek/server";
 
 export { createApp, type AppDeps } from "./app.ts";
-export { startServer, type ServerHandle } from "./serve.ts";
+export { exposureError, startServer, type ServerHandle } from "./serve.ts";
+export { defaultThreadPolicy } from "./turn.ts";
 export {
   resolveServerConfig,
   DEFAULT_HOST,
   DEFAULT_PORT,
   DEFAULT_CORS_ORIGINS,
+  type AgentConfig,
   type ServerConfig,
   type ResolvedServerConfig,
   type ThreadRecord,

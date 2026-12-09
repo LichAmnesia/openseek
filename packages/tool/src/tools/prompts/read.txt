@@ -45,6 +45,9 @@ Behavior & guardrails
 ---------------------
 - Refuses paths that escape the workspace root (returns an error).
 - Returns `kind:"error"` if the file does not exist.
+- Returns `kind:"error"` for images and other binary files: it cannot show them.
+- Returns at most 100000 characters per call. A capped result says, in its
+  header, the `offset` to continue from.
 - Notebooks (.ipynb) are parsed: source text from each cell is concatenated and
   presented in order, separated by cell headers. Notebook outputs are not
   included.

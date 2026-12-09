@@ -1,0 +1,15 @@
+// Adapted from pingdotgg/t3code packages/shared/src/String.test.ts@962ed9cb (MIT). See NOTICE.
+import { describe, expect, it } from "vite-plus/test";
+
+import { truncate } from "./String.ts";
+
+describe("truncate", () => {
+  it("cuts by Unicode code point so emoji stay whole", () => {
+    expect(truncate("👍👍👍", 5)).toBe("👍👍👍");
+    expect(truncate("👍👍👍👍", 3)).toBe("👍👍👍...");
+  });
+
+  it("drops whitespace at the cut before the ellipsis", () => {
+    expect(truncate("hello world", 6)).toBe("hello...");
+  });
+});

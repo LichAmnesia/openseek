@@ -11,3 +11,6 @@ dist/
 # safety net for bun tilde-expansion bug
 ~/
 .coverage-report.md
+
+# TypeScript incremental build state (packages/gui uses composite projects)
+*.tsbuildinfo

@@ -1,6 +1,6 @@
 # @openseek/command
 
-108 slash commands (/clear, /compact, /model, /agents, ...)
+65 slash commands (/new, /sessions, /undo, /compact, /models, ...); see docs/SLASH-COMMANDS.md
 ## Layer rule
 
 This package may import from:

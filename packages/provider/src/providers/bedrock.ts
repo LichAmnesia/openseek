@@ -4,7 +4,9 @@
 // pre-baked. We do not block startup on missing creds — capability/createClient
 // stays pure so unit tests run offline.
 
-import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
+// Loaded on first use: most setups never pick this provider, and its SDK is large to keep in
+// every process (the GUI server, the CLI) that only lists providers.
+const createAmazonBedrock = ((...args) => (require("@ai-sdk/amazon-bedrock") as typeof import("@ai-sdk/amazon-bedrock")).createAmazonBedrock(...args)) as typeof import("@ai-sdk/amazon-bedrock").createAmazonBedrock;
 import type { LanguageModel } from "ai";
 import type { LLMProvider, ProviderCapability, ProviderOpts } from "../types.ts";
 

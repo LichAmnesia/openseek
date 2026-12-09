@@ -1,5 +1,5 @@
-import { test, expect } from "bun:test";
-import { parseArgv, HELP_TEXT } from "../src/argv.ts";
+import { describe, test, expect } from "bun:test";
+import { parseArgv, HELP_TEXT, suspiciousPrompt } from "../src/argv.ts";
 
 test("empty argv → no flags set", () => {
   const r = parseArgv([]);
@@ -87,4 +87,21 @@ test("--max-steps rejects non-positive / non-integer values", () => {
 
 test("--max-steps absent → undefined (one-shot default applied downstream)", () => {
   expect(parseArgv(["-p", "hi"]).maxSteps).toBeUndefined();
+});
+
+describe("suspiciousPrompt (bare words that are really mistyped commands)", () => {
+  const p = parseArgv;
+  const s = suspiciousPrompt;
+  test("extra bare words after the prompt are refused", () => {
+    expect(s(p(["fleat", "up", "x.json"]))).toContain("unexpected arguments");
+  });
+  test("single word near a known subcommand gets a did-you-mean", () => {
+    expect(s(p(["agnet"]))).toContain("openseek agent");
+    expect(s(p(["doctr"]))).toContain("openseek doctor");
+  });
+  test("real prompts pass", () => {
+    expect(s(p(["fix the failing test in src/a.ts"]))).toBeNull();
+    expect(s(p(["refactor"]))).toBeNull();
+    expect(s(p(["-p", "agnet"]))).toBeNull();
+  });
 });

@@ -176,7 +176,16 @@ function pickEnvValue(env: LoadEnv, names: string[]): string | undefined {
   return undefined;
 }
 
-function providerApiKeyEnvNames(provider: string): string[] {
+/** A provider's key from its own environment variables, ignoring the configured provider's key. */
+export function providerApiKey(provider: string, env: Record<string, string | undefined>): string | undefined {
+  for (const name of providerApiKeyEnvNames(provider)) {
+    const v = env[name]?.trim();
+    if (v) return v;
+  }
+  return undefined;
+}
+
+export function providerApiKeyEnvNames(provider: string): string[] {
   switch (provider) {
     case "mikan":
       return ["MIKAN_API_KEY"];

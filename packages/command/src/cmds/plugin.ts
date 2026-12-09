@@ -11,7 +11,7 @@ const plugin: Command = {
       return {
         kind: "text",
         payload: {
-          text: "(no plugins loaded — v1.0 will populate from the plugin loader subsystem)",
+          text: "(no plugins loaded)",
           data: { count: 0, plugins: [] },
         },
       };

@@ -4,7 +4,7 @@
 // These cover the side-effect helpers in isolation. The dispatchSlash-side
 // wiring is covered separately in dispatch-slash-effects.test.ts.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,9 +12,12 @@ import { tmpdir } from "node:os";
 import {
   applyColorMode,
   appendDebugLogLine,
+  composeInExternalEditor,
   deriveSkillName,
+  editorCommand,
   installSkillFromSpec,
   normalizeCloneSpec,
+  openInExternalEditor,
 } from "../src/slash-effects.ts";
 
 let savedNoColor: string | undefined;
@@ -197,4 +200,69 @@ test("normalizeCloneSpec rewrites owner/repo shorthand to github HTTPS URL", () 
   );
   expect(normalizeCloneSpec("https://x/y.git")).toBe("https://x/y.git");
   expect(normalizeCloneSpec("git@host:org/repo.git")).toBe("git@host:org/repo.git");
+});
+
+// ---------- external editor (/editor, /export) ----------
+
+describe("external editor", () => {
+  const deps = (env: Record<string, string | undefined>, run: (cmd: string[]) => Promise<void>, log: string[]) => ({
+    env,
+    suspend: () => log.push("suspend"),
+    resume: () => log.push("resume"),
+    run,
+  });
+
+  test("VISUAL wins over EDITOR and arguments are split", () => {
+    expect(editorCommand({ VISUAL: "code --wait", EDITOR: "vi" })).toEqual(["code", "--wait"]);
+    expect(editorCommand({ EDITOR: "vi" })).toEqual(["vi"]);
+    expect(editorCommand({ EDITOR: "  " })).toBeNull();
+    expect(editorCommand({})).toBeNull();
+  });
+
+  test("compose hands the terminal over, returns the edit and cleans up", async () => {
+    const log: string[] = [];
+    let seen = "";
+    const text = await composeInExternalEditor(
+      "draft",
+      deps(
+        { EDITOR: "fake-editor" },
+        async (cmd) => {
+          log.push("run");
+          const path = cmd.at(-1) as string;
+          expect(cmd[0]).toBe("fake-editor");
+          seen = path;
+          expect(readFileSync(path, "utf8")).toBe("draft");
+          writeFileSync(path, "edited text\n\n");
+        },
+        log,
+      ),
+    );
+    expect(text).toBe("edited text");
+    expect(log).toEqual(["suspend", "run", "resume"]);
+    expect(existsSync(seen)).toBe(false);
+  });
+
+  test("the renderer resumes even if the editor fails", async () => {
+    const log: string[] = [];
+    await expect(
+      composeInExternalEditor(
+        "",
+        deps(
+          { EDITOR: "x" },
+          async () => {
+            throw new Error("spawn failed");
+          },
+          log,
+        ),
+      ),
+    ).rejects.toThrow("spawn failed");
+    expect(log).toEqual(["suspend", "resume"]);
+  });
+
+  test("no editor configured: nothing is suspended", async () => {
+    const log: string[] = [];
+    expect(await composeInExternalEditor("x", deps({}, async () => {}, log))).toBeNull();
+    expect(await openInExternalEditor("/tmp/x", deps({}, async () => {}, log))).toBe(false);
+    expect(log).toEqual([]);
+  });
 });

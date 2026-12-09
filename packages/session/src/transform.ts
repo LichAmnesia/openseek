@@ -4,16 +4,21 @@
 // We never round-trip ai-SDK chunks back to OpenSeekMessage here — the run
 // loop does that explicitly so it can interleave tool execution.
 
+import { boundToolResult, withoutFileBodies } from "./tool-output.ts";
 import { tool, type ModelMessage, type Tool as AiTool } from "ai";
 import type { ContentBlock, OpenSeekMessage } from "@openseek/provider";
 import type { AnyTool, ToolContext, ToolResult } from "@openseek/tool";
-import type { ToolApprovalRequest } from "./types.ts";
+import type { ToolApprovalRequest, ToolPolicy } from "./types.ts";
 
 /** Convert OpenSeek's role-tagged messages to ai-SDK's ModelMessage[]. */
 export function convertToAiSdk(messages: OpenSeekMessage[]): ModelMessage[] {
+  const names = new Map<string, string>();
+  for (const msg of messages) {
+    for (const b of msg.content) if (b.type === "tool_call") names.set(b.toolCallId, b.toolName);
+  }
   const out: ModelMessage[] = [];
   for (const msg of messages) {
-    const converted = convertOne(msg);
+    const converted = convertOne(msg, names);
     if (converted) out.push(converted);
   }
   return out;
@@ -44,7 +49,7 @@ export function splitSystemPrefix(messages: OpenSeekMessage[]): {
   };
 }
 
-function convertOne(msg: OpenSeekMessage): ModelMessage | null {
+function convertOne(msg: OpenSeekMessage, names: Map<string, string>): ModelMessage | null {
   switch (msg.role) {
     case "system":
       return { role: "system", content: collapseToText(msg.content) };
@@ -53,7 +58,7 @@ function convertOne(msg: OpenSeekMessage): ModelMessage | null {
     case "assistant":
       return { role: "assistant", content: assistantParts(msg.content) };
     case "tool":
-      return { role: "tool", content: toolParts(msg.content, msg.toolCallId) };
+      return { role: "tool", content: toolParts(msg.content, names, msg.toolCallId) };
     default:
       return null;
   }
@@ -80,7 +85,8 @@ function assistantParts(blocks: ContentBlock[]): any {
         type: "tool-call",
         toolCallId: b.toolCallId,
         toolName: b.toolName,
-        input: b.args,
+        input: replayableArgs(b.args),
+        ...(b.providerMetadata ? { providerOptions: b.providerMetadata } : {}),
       });
     }
   }
@@ -90,15 +96,17 @@ function assistantParts(blocks: ContentBlock[]): any {
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: ToolContent shape uses tagged-union ToolResultOutput we synthesize.
-function toolParts(blocks: ContentBlock[], toolCallId?: string): any {
+function toolParts(blocks: ContentBlock[], names: Map<string, string>, toolCallId?: string): any {
   return blocks
     .filter((b) => b.type === "tool_result")
     .map((b) => {
       if (b.type !== "tool_result") return null;
+      const id = b.toolCallId ?? toolCallId ?? "";
       return {
         type: "tool-result" as const,
-        toolCallId: b.toolCallId ?? toolCallId ?? "",
-        toolName: "",
+        toolCallId: id,
+        // Gemini rejects a function response with no name.
+        toolName: names.get(id) ?? "",
         output: encodeToolOutput(b.result, b.isError),
       };
     })
@@ -109,7 +117,8 @@ function encodeToolOutput(
   result: unknown,
   isError?: boolean,
 ): { type: "text"; value: string } | { type: "error-text"; value: string } {
-  const text = typeof result === "string" ? result : JSON.stringify(result);
+  // Threads stored before tool-output.ts still carry the file bodies.
+  const text = typeof result === "string" ? result : JSON.stringify(withoutFileBodies(result));
   return isError ? { type: "error-text", value: text } : { type: "text", value: text };
 }
 
@@ -118,6 +127,8 @@ export interface ConvertToolsOptions {
   ctx: ToolContext;
   /** Optional Agent-mode approval hook for non-auto tools. */
   approveToolCall?: (req: ToolApprovalRequest) => Promise<boolean>;
+  /** Optional synchronous policy checked before every call, in every mode. */
+  toolPolicy?: ToolPolicy;
   /** Fired right after a tool resolves so the run loop can yield a stream event. */
   onResult?: (entry: {
     id: string;
@@ -154,6 +165,20 @@ export function convertToolsToAiSdk(
         const abort = options?.abortSignal ?? opts.ctx.abort;
         const localCtx: ToolContext = { ...opts.ctx, abort };
         const id = options?.toolCallId ?? "";
+        if (opts.toolPolicy) {
+          const decision = opts.toolPolicy({
+            id,
+            name,
+            input,
+            cwd: localCtx.cwd,
+            mode: localCtx.mode,
+          });
+          if (!decision.allow) {
+            const denied: ToolResult = { kind: "error", message: decision.message };
+            opts.onResult?.({ id, name, input, result: denied });
+            return toJsonable(denied);
+          }
+        }
         if (shouldAskForApproval(t, localCtx.mode) && opts.approveToolCall) {
           const approved = await opts.approveToolCall({
             id,
@@ -171,7 +196,7 @@ export function convertToolsToAiSdk(
           }
         }
         // biome-ignore lint/suspicious/noExplicitAny: ai-SDK passes validated input as unknown.
-        const result = await t.call(input as any, localCtx);
+        const result = boundToolResult(await t.call(input as any, localCtx), name);
         opts.onResult?.({ id, name, input, result });
         // Normalize so ai-SDK can stringify deterministically when looping.
         return toJsonable(result);
@@ -192,4 +217,22 @@ function toJsonable(result: ToolResult): unknown {
     return { ok: true, kind: "diff", path: result.path };
   }
   return { ok: false, error: result.message };
+}
+
+/**
+ * Tool-call arguments as a JSON object. A model can emit JSON that does not parse; the tool layer answers with an
+ * error the model can act on, but the raw string, sent back as `arguments`, is a 400 from chat templates that iterate
+ * over them ("Can only get item pairs from a mapping"). OPEN-ISSUES R-7.
+ */
+export function replayableArgs(args: unknown): Record<string, unknown> {
+  let value = args;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return { _invalid_arguments: args };
+    }
+  }
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  return { _invalid_arguments: args };
 }

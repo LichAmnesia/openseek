@@ -19,7 +19,7 @@ import { basename, dirname, join } from "node:path";
 export interface SaveUserConfigValues {
   provider?: string;
   model?: string;
-  apiKey?: string;
+  apiKey?: string | null;
   /** string sets/updates base_url; null removes a stale base_url. */
   baseURL?: string | null;
 }
@@ -73,7 +73,8 @@ export function saveUserConfig(
   const merged: Record<string, unknown> = { ...existing };
   if (values.provider !== undefined) merged.provider = values.provider;
   if (values.model !== undefined) merged.model = values.model;
-  if (values.apiKey !== undefined) merged.api_key = values.apiKey;
+  if (values.apiKey === null) delete merged.api_key;
+  else if (values.apiKey !== undefined) merged.api_key = values.apiKey;
   if (values.baseURL === null) delete merged.base_url;
   else if (values.baseURL !== undefined) merged.base_url = values.baseURL;
 

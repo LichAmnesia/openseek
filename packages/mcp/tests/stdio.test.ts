@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { connectStdio, setStdioSpawn } from "../src/stdio.ts";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connectStdio, defaultSpawn, setStdioSpawn } from "../src/stdio.ts";
 import type { McpServerConfig } from "../src/types.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: tests mock the spawn interface intentionally
@@ -131,4 +134,23 @@ test("listResources / readResource round-trip", async () => {
   const read = await handle.readResource("mem://x");
   expect(read.contents[0]?.text).toBe("data");
   await handle.close();
+});
+
+test("the real spawn starts the server in config.cwd when given", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "mcp-cwd-")));
+  const child = defaultSpawn({
+    name: "pwd",
+    transport: "stdio",
+    command: "sh",
+    args: ["-c", "pwd"],
+    cwd: dir,
+  });
+  let out = "";
+  for (;;) {
+    const { value, done } = await child.stdoutReader.read();
+    if (done) break;
+    out += new TextDecoder().decode(value);
+  }
+  await child.exited;
+  expect(out.trim()).toBe(dir);
 });

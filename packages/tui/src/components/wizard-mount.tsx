@@ -7,6 +7,7 @@
 import { createCliRenderer } from "@opentui/core";
 import { render } from "@opentui/solid";
 import { Wizard } from "./Wizard.tsx";
+import type { ProviderModelInfo } from "@openseek/provider";
 import type { WizardProviderInfo, WizardResult, WizardStep } from "./wizard-logic.ts";
 
 export interface RunWizardOpts {
@@ -18,6 +19,8 @@ export interface RunWizardOpts {
    * irrelevant steps when the user invokes `/model` or `/provider`.
    */
   initialStep?: WizardStep;
+  /** Live model discovery for local providers (see WizardProps.fetchModels). */
+  fetchModels?: (baseURL: string) => Promise<ProviderModelInfo[]>;
 }
 
 export async function runWizard(opts: RunWizardOpts): Promise<WizardResult | null> {
@@ -49,6 +52,7 @@ export async function runWizard(opts: RunWizardOpts): Promise<WizardResult | nul
           providers={opts.providers}
           initial={opts.initial}
           initialStep={opts.initialStep}
+          fetchModels={opts.fetchModels}
           onComplete={(r) => finish(r)}
           onCancel={() => finish(null)}
         />

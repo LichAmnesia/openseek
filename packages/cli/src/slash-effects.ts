@@ -11,9 +11,17 @@
 // when the feature is OFF) — appendDebugLogLine returns immediately when
 // the supplied predicate says debug is disabled.
 
-import { mkdirSync, existsSync, appendFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  existsSync,
+  appendFileSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, basename, join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 
 export type ColorMode = "auto" | "always" | "never";
 
@@ -146,4 +154,46 @@ export function normalizeCloneSpec(spec: string): string {
   if (/^[\w]+:\/\//.test(spec) || spec.startsWith("git@")) return spec;
   if (/^[^/]+\/[^/]+$/.test(spec)) return `https://github.com/${spec}.git`;
   return spec;
+}
+
+// ---------- /editor, /export: external editor ----------
+
+export interface ExternalEditorDeps {
+  env?: Record<string, string | undefined>;
+  /** Hand the terminal to the editor and take it back afterwards. */
+  suspend: () => void;
+  resume: () => void;
+  run: (cmd: string[]) => Promise<void>;
+}
+
+/** Same lookup order as `git commit` and OpenCode. */
+export function editorCommand(env: Record<string, string | undefined> = process.env): string[] | null {
+  const raw = env.VISUAL?.trim() || env.EDITOR?.trim();
+  return raw ? raw.split(/\s+/) : null;
+}
+
+/** Open `path` in the user's editor and wait. False when no editor is configured. */
+export async function openInExternalEditor(path: string, deps: ExternalEditorDeps): Promise<boolean> {
+  const editor = editorCommand(deps.env);
+  if (!editor) return false;
+  deps.suspend();
+  try {
+    await deps.run([...editor, path]);
+  } finally {
+    deps.resume();
+  }
+  return true;
+}
+
+/** Edit `initial` in a temp file. Null when no editor is configured. */
+export async function composeInExternalEditor(initial: string, deps: ExternalEditorDeps): Promise<string | null> {
+  const dir = mkdtempSync(join(tmpdir(), "openseek-editor-"));
+  const path = join(dir, "message.md");
+  try {
+    writeFileSync(path, initial);
+    if (!(await openInExternalEditor(path, deps))) return null;
+    return readFileSync(path, "utf8").replace(/\n+$/, "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

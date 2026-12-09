@@ -2,7 +2,9 @@
 // Same wire format as direct Gemini, but auth flows through GCP ADC instead
 // of an API key.
 
-import { createVertex } from "@ai-sdk/google-vertex";
+// Loaded on first use: most setups never pick this provider, and its SDK is large to keep in
+// every process (the GUI server, the CLI) that only lists providers.
+const createVertex = ((...args) => (require("@ai-sdk/google-vertex") as typeof import("@ai-sdk/google-vertex")).createVertex(...args)) as typeof import("@ai-sdk/google-vertex").createVertex;
 import type { LanguageModel } from "ai";
 import type { LLMProvider, ProviderCapability, ProviderOpts } from "../types.ts";
 

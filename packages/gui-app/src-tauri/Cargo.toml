@@ -1,0 +1,39 @@
+[package]
+name = "openseek-gui"
+version = "0.0.12"
+description = "OpenSeek GUI desktop shell"
+license = "MIT"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "openseek_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "macros"] }
+
+[features]
+# `tauri build` turns this on: serve the embedded frontendDist instead of build.devUrl.
+custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Already in the tree through wry; used to ask WebKit to release idle memory (src/memory.rs).
+objc2 = "0.6"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

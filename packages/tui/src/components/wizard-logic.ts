@@ -20,6 +20,14 @@ export interface WizardProviderInfo {
   defaultModel: string;
   /** Wizard must collect a base URL (provider default is a stub). */
   requiresBaseURL?: boolean;
+  /**
+   * Self-hosted endpoint (vLLM / Ollama / SGLang / custom): the wizard asks
+   * for the server URL (prefilled with `defaultBaseURL`), skips the API-key
+   * step, and lists models discovered from the server.
+   */
+  local?: boolean;
+  /** Prefill for the base-URL step of a local provider. */
+  defaultBaseURL?: string;
 }
 
 export interface WizardState {
@@ -49,17 +57,28 @@ export function isApiKeyRequired(providerId: string): boolean {
   return !LOCAL_PROVIDERS.has(providerId);
 }
 
+/** True when the wizard shows (and saves) a base-URL step for this provider. */
 export function isBaseUrlRequired(
   providerId: string,
   providers: WizardProviderInfo[],
 ): boolean {
-  return providers.find((p) => p.id === providerId)?.requiresBaseURL === true;
+  const p = providers.find((x) => x.id === providerId);
+  return p?.requiresBaseURL === true || p?.local === true;
+}
+
+/** Local providers skip the API-key step (keys stay optional via config/env). */
+export function isLocalProvider(providerId: string, providers: WizardProviderInfo[]): boolean {
+  return providers.find((p) => p.id === providerId)?.local === true;
 }
 
 /** Minimal shape check for the baseUrl step — must be an http(s) URL. */
 export function isValidBaseUrl(value: string): boolean {
   const v = value.trim();
-  return v.startsWith("http://") || v.startsWith("https://");
+  if (v === "" || /\s/.test(v)) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return /^https?:\/\//i.test(v);
+  // Bare `host:port[/path]` (what people type for a LAN box) is accepted;
+  // the CLI normalizes it to http://host:port/v1 before saving.
+  return /^[A-Za-z0-9.-]+(?::\d{1,5})(?:\/\S*)?$/.test(v);
 }
 
 export function initialWizardState(initial?: Partial<WizardState>): WizardState {
@@ -98,12 +117,14 @@ export function advanceStep(
       // Preselect the provider's default model unless the caller already
       // set one (initial preset via `initial`).
       const nextModel = state.model || match.defaultModel;
-      const nextStep: WizardStep = match.requiresBaseURL === true ? "baseUrl" : "apiKey";
-      return { ...state, step: nextStep, model: nextModel };
+      const wantsUrl = match.requiresBaseURL === true || match.local === true;
+      const nextStep: WizardStep = wantsUrl ? "baseUrl" : "apiKey";
+      const baseURL = state.baseURL || (match.local ? (match.defaultBaseURL ?? "") : "");
+      return { ...state, step: nextStep, model: nextModel, baseURL };
     }
     case "baseUrl": {
       if (!isValidBaseUrl(state.baseURL)) return state;
-      return { ...state, step: "apiKey" };
+      return { ...state, step: isLocalProvider(state.provider, providers) ? "model" : "apiKey" };
     }
     case "apiKey": {
       if (isApiKeyRequired(state.provider) && state.apiKey.trim() === "") {
@@ -134,7 +155,7 @@ export function backStep(state: WizardState, providers: WizardProviderInfo[] = [
       return { ...state, step: prev };
     }
     case "model":
-      return { ...state, step: "apiKey" };
+      return { ...state, step: isLocalProvider(state.provider, providers) ? "baseUrl" : "apiKey" };
     case "done":
       return { ...state, step: "model" };
   }

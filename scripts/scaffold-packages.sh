@@ -9,7 +9,7 @@ declare -a PACKAGES=(
   "provider:25+ LLM provider adapters (OpenAI-compat + Anthropic + Google)"
   "session:Main conversation loop, streaming, cancel, 5 compaction strategies"
   "tool:52 built-in tools (read/edit/bash/agent_spawn/task_*/mcp/skill/rlm_query/...)"
-  "command:108 slash commands (/clear, /compact, /model, /agents, ...)"
+  "command:slash commands (/clear, /compact, /model, /agents, ...)"
   "tui:Terminal UI rendering with @opentui/solid"
   "mcp:MCP client + self-server (stdio/SSE/websocket)"
   "skill:Skill loader (4-dir scan + GitHub remote pull + index)"

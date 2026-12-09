@@ -1,0 +1,32 @@
+// Adapted from pingdotgg/t3code apps/web/src/providerSkillSearch.test.ts@962ed9cb (MIT). See NOTICE.
+import { describe, expect, it } from "vite-plus/test";
+
+import type { ServerProviderSkill } from "@openseek-gui/contracts";
+
+import { searchProviderSkills } from "./providerSkillSearch";
+
+function makeSkill(input: Partial<ServerProviderSkill> & Pick<ServerProviderSkill, "name">) {
+  return {
+    path: `/tmp/${input.name}/SKILL.md`,
+    enabled: true,
+    ...input,
+  } satisfies ServerProviderSkill;
+}
+
+describe("searchProviderSkills", () => {
+  // regression: #12098 unicode currency symbols must work as skill aliases
+  it.each(["$"])("searches skills with a %s prefix", (prefix) => {
+    const skill = makeSkill({ name: "review" });
+    expect(searchProviderSkills([skill], `${prefix}review`)).toEqual([skill]);
+  });
+
+  it("uses fuzzy ranking for abbreviated queries", () => {
+    const skills = [
+      makeSkill({ name: "gh-fix-ci", displayName: "Gh Fix Ci" }),
+      makeSkill({ name: "github", displayName: "Github" }),
+      makeSkill({ name: "agent-browser", displayName: "Agent Browser" }),
+    ];
+
+    expect(searchProviderSkills(skills, "gfc").map((skill) => skill.name)).toEqual(["gh-fix-ci"]);
+  });
+});

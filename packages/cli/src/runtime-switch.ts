@@ -22,8 +22,12 @@ import {
   getProvider,
   loadConfig,
   listProviderListings,
+  LOCAL_PROVIDER_IDS,
+  normalizeBaseURL,
+  probeEndpoint,
   saveUserConfig,
   type LLMProvider,
+  type ProviderModelInfo,
 } from "@openseek/provider";
 import type { CommandResult } from "@openseek/command";
 import {
@@ -38,6 +42,7 @@ import {
 } from "@openseek/tui";
 
 import type { InteractiveOpts, InteractiveResult } from "./interactive.ts";
+import type { SessionOps } from "./session-controller.ts";
 
 /** Build the next InteractiveOpts from the wizard result. Pure. */
 export function nextOpts(current: InteractiveOpts, result: WizardResult): InteractiveOpts {
@@ -70,6 +75,13 @@ export function nextOpts(current: InteractiveOpts, result: WizardResult): Intera
 }
 
 /** Pull picker-ready providers out of the registry for the wizard. */
+/** Prefill for the wizard's base-URL step on local providers. */
+const LOCAL_DEFAULT_BASE_URL: Record<string, string> = {
+  vllm: "http://localhost:8000/v1",
+  ollama: "http://localhost:11434/v1",
+  sglang: "http://localhost:30000/v1",
+};
+
 export function buildWizardProviders(): WizardProviderInfo[] {
   return listProviderListings().map((l) => {
     const out: WizardProviderInfo = {
@@ -79,8 +91,41 @@ export function buildWizardProviders(): WizardProviderInfo[] {
       defaultModel: l.defaultModel,
     };
     if (l.availableModels !== undefined) out.availableModels = l.availableModels;
+    if (l.requiresBaseURL) out.requiresBaseURL = true;
+    if (LOCAL_PROVIDER_IDS.has(l.id)) {
+      out.local = true;
+      const url = LOCAL_DEFAULT_BASE_URL[l.id];
+      if (url) out.defaultBaseURL = url;
+    }
     return out;
   });
+}
+
+/** Wizard model-step discovery: list what the entered server actually serves. */
+export async function wizardFetchModels(baseURL: string): Promise<ProviderModelInfo[]> {
+  const r = await probeEndpoint(baseURL, { timeoutMs: 4000 });
+  if (!r.ok) throw new Error(r.error ?? "unreachable");
+  return r.models.map((m) => ({
+    id: m.id,
+    ...(m.contextWindow ? { description: `ctx ${Math.round(m.contextWindow / 1024)}K` } : {}),
+  }));
+}
+
+/**
+ * runWizard + local-model niceties: live model discovery, and the entered
+ * base URL normalized (`10.0.0.5:8000` → `http://10.0.0.5:8000/v1`) before
+ * anything gets saved.
+ */
+export async function runSetupWizard(opts: Parameters<typeof runWizard>[0]): Promise<WizardResult | null> {
+  const result = await runWizard({ ...opts, fetchModels: wizardFetchModels });
+  if (result?.baseURL) {
+    try {
+      result.baseURL = normalizeBaseURL(result.baseURL);
+    } catch {
+      // leave as typed; isValidBaseUrl already gated obviously-bad input
+    }
+  }
+  return result;
 }
 
 export interface RuntimeSwitchOpts {
@@ -100,7 +145,7 @@ export interface RuntimeSwitchOpts {
 export async function runtimeSwitch(opts: RuntimeSwitchOpts): Promise<WizardResult | null> {
   const initialStep: WizardStep =
     opts.scope === "model" ? "model" : opts.scope === "apiKey" ? "apiKey" : "provider";
-  const result = await runWizard({
+  const result = await runSetupWizard({
     providers: buildWizardProviders(),
     initial: {
       provider: opts.initial?.provider ?? opts.current.provider.id,
@@ -172,7 +217,23 @@ export interface SlashContext {
    * user can keep typing immediately after enabling.
    */
   setVim?: (on: boolean) => void;
+  /** /sessions, /fork, /rename, /undo, /redo, /timeline, /export, /share, /unshare, /copy all. */
+  sessionOps?: SessionOps;
+  /** /thinking, /details, /timestamps: flip a display toggle and return its new value. */
+  toggleDisplay?: (key: DisplayKey) => boolean;
+  /** /editor: compose in $VISUAL/$EDITOR and put the result in the composer. */
+  composeInEditor?: () => Promise<void>;
+  /** /init, /review: run `prompt` as a user turn, showing `display` in the transcript. */
+  submitPrompt?: (prompt: string, display: string) => void;
 }
+
+export type DisplayKey = "thinking" | "details" | "timestamps";
+
+const DISPLAY_LABEL: Record<DisplayKey, string> = {
+  thinking: "thinking blocks",
+  details: "tool details",
+  timestamps: "timestamps",
+};
 
 /**
  * Closed list of `action` verbs every command in `cmds/*.ts` is allowed to
@@ -188,21 +249,36 @@ export type SlashActionVerb =
   | "break-cache"
   | "clear-history"
   | "compact-session"
+  | "connect-provider"
   | "copy-last"
+  | "copy-transcript"
   | "enter-plan-mode"
   | "exit"
+  | "export-session"
+  | "fork-session"
   | "install-skill"
   | "logout"
   | "memory-clear"
   | "memory-edit"
+  | "open-editor"
+  | "redo-turn"
+  | "rename-session"
+  | "sessions"
   | "set-color"
   | "set-effort"
+  | "set-mode"
   | "set-output-style"
   | "set-theme"
+  | "share-session"
+  | "submit-prompt"
   | "switch-model"
+  | "timeline"
   | "toggle-debug"
+  | "toggle-display"
   | "toggle-fast"
-  | "toggle-vim";
+  | "toggle-vim"
+  | "undo-turn"
+  | "unshare-session";
 
 let sysRowSeq = 0;
 const sysRow = (text: string): TranscriptMessage => {
@@ -273,22 +349,9 @@ export async function dispatchSlash(ctx: SlashContext, cmd: SlashCommand): Promi
         ctx.resolveResult({ exitCode: 0, switchTo: nextOpts(ctx.current, result) });
         return;
       }
-    case "provider": {
-      // Bug 3.3 fix: epoch bump + await drain BEFORE destroyMount so the
-      // wizard renderer doesn't overlap with the dying stream/renderer.
-      ctx.bumpEpoch();
-      ctx.abortInflight();
-      await ctx.awaitInflight();
-      await ctx.destroyMount();
-      const result = await runtimeSwitch({ scope: cmd.type, current: ctx.current });
-      if (result === null) {
-        // Cancel → re-mount with the SAME opts so the TUI re-appears.
-        ctx.resolveResult({ exitCode: 0, switchTo: ctx.current });
-        return;
-      }
-      ctx.resolveResult({ exitCode: 0, switchTo: nextOpts(ctx.current, result) });
+    case "provider":
+      await switchProviderViaWizard(ctx);
       return;
-    }
     case "command": {
       const result = await ctx.runCommand?.(cmd.name, cmd.args);
       if (!result) {
@@ -302,6 +365,27 @@ export async function dispatchSlash(ctx: SlashContext, cmd: SlashCommand): Promi
       ctx.appendRow(sysRow(unknownText(cmd.command)));
       return;
   }
+}
+
+/** /provider and /connect: tear the TUI down, run the wizard, re-mount. */
+async function switchProviderViaWizard(ctx: SlashContext, provider?: string): Promise<void> {
+  // Bug 3.3 fix: epoch bump + await drain BEFORE destroyMount so the
+  // wizard renderer doesn't overlap with the dying stream/renderer.
+  ctx.bumpEpoch();
+  ctx.abortInflight();
+  await ctx.awaitInflight();
+  await ctx.destroyMount();
+  const result = await runtimeSwitch(
+    provider
+      ? {
+          scope: "apiKey",
+          current: ctx.current,
+          initial: { provider, apiKey: seedApiKeyForProviderSwitch(provider) },
+        }
+      : { scope: "provider", current: ctx.current },
+  );
+  // Cancel → re-mount with the SAME opts so the TUI re-appears.
+  ctx.resolveResult({ exitCode: 0, switchTo: result === null ? ctx.current : nextOpts(ctx.current, result) });
 }
 
 /**
@@ -331,7 +415,9 @@ export async function dispatchSlash(ctx: SlashContext, cmd: SlashCommand): Promi
  *      mutated state (memory-edit, memory-clear, add-dir,
  *      break-cache). We only need to surface the confirmation text.
  *   C. SIDE-EFFECT VIA CTX — copy-last needs the renderer's
- *      OSC52 channel, exposed via ctx.copyToClipboard.
+ *      OSC52 channel, exposed via ctx.copyToClipboard. Session verbs
+ *      (sessions, undo-turn, export-session, ...) go to ctx.sessionOps,
+ *      which reports through its own system rows.
  *   D. NOT YET IMPLEMENTED — empty after batch-3. Every verb in the union
  *      now lands in A/B/C with real behavior. The block remains as a
  *      structural placeholder so the next contributor adding a stub
@@ -546,6 +632,65 @@ async function applyCommandResult(ctx: SlashContext, result: CommandResult): Pro
       return;
     }
 
+    // ---- C. Session verbs (session-controller.ts reports via system rows). ----
+    case "sessions":
+    case "fork-session":
+    case "rename-session":
+    case "undo-turn":
+    case "redo-turn":
+    case "timeline":
+    case "export-session":
+    case "share-session":
+    case "unshare-session":
+    case "copy-transcript":
+      await applySessionAction(ctx, action, result);
+      return;
+
+    // ---- A. State transition (Tab cycles the same mode signal). ----
+    case "set-mode": {
+      const mode = (result.payload.data as { mode?: "plan" | "agent" | "yolo" } | undefined)?.mode;
+      if (mode) ctx.setMode?.(mode);
+      if (text) ctx.appendRow(sysRow(text));
+      return;
+    }
+
+    // ---- A. State transition (transcript display signal). ----
+    case "toggle-display": {
+      const key = (result.payload.data as { key?: DisplayKey } | undefined)?.key;
+      if (!key || !ctx.toggleDisplay) {
+        ctx.appendRow(sysRow("display toggles are not available in this host"));
+        return;
+      }
+      ctx.appendRow(sysRow(`${DISPLAY_LABEL[key]}: ${ctx.toggleDisplay(key) ? "shown" : "hidden"}`));
+      return;
+    }
+
+    // ---- C. Side-effect via ctx (suspends the renderer around the editor). ----
+    case "open-editor":
+      if (!ctx.composeInEditor) {
+        ctx.appendRow(sysRow("editor: not available in this host"));
+        return;
+      }
+      await ctx.composeInEditor();
+      return;
+
+    // ---- A. State transition (same wizard path as /provider). ----
+    case "connect-provider":
+      await switchProviderViaWizard(ctx, (result.payload.data as { provider?: string } | undefined)?.provider);
+      return;
+
+    // ---- C. Side-effect via ctx (starts an agent turn). ----
+    case "submit-prompt": {
+      const data = result.payload.data as { prompt?: string; display?: string } | undefined;
+      if (text) ctx.appendRow(sysRow(text));
+      if (!data?.prompt || !ctx.submitPrompt) {
+        ctx.appendRow(sysRow("agent turns are not available in this host"));
+        return;
+      }
+      ctx.submitPrompt(data.prompt, data.display ?? data.prompt);
+      return;
+    }
+
     // ---- D. Not yet implemented — empty after batch-3 (placeholder). ----
 
     default: {
@@ -557,6 +702,29 @@ async function applyCommandResult(ctx: SlashContext, result: CommandResult): Pro
       return;
     }
   }
+}
+
+async function applySessionAction(
+  ctx: SlashContext,
+  action: SlashActionVerb,
+  result: CommandResult,
+): Promise<void> {
+  const ops = ctx.sessionOps;
+  if (!ops) {
+    ctx.appendRow(sysRow("session commands are not available in this host"));
+    return;
+  }
+  const data = (result.payload.data ?? {}) as { target?: string; turn?: string; title?: string; path?: string };
+  if (action === "sessions") ops.sessions(data.target);
+  else if (action === "fork-session") ops.fork(data.turn);
+  else if (action === "rename-session") ops.rename(data.title ?? "");
+  else if (action === "undo-turn") await ops.undo();
+  else if (action === "redo-turn") await ops.redo();
+  else if (action === "timeline") ops.timeline(data.turn);
+  else if (action === "export-session") await ops.exportTo(data.path);
+  else if (action === "share-session") ops.share();
+  else if (action === "unshare-session") ops.unshare();
+  else if (action === "copy-transcript") ops.copyTranscript();
 }
 
 function mapCommandEffort(effort: string | undefined): "off" | "high" | "max" | null {

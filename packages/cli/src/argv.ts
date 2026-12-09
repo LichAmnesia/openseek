@@ -3,6 +3,10 @@
 export interface ParsedArgv {
   /** One-shot prompt (-p flag). When set, run a single turn and exit. */
   prompt?: string;
+  /** True when `prompt` came from a bare positional (not -p / --prompt). */
+  promptFromPositional?: boolean;
+  /** Bare positionals after the prompt (normally a mistyped subcommand). */
+  extraPositionals?: string[];
   /**
    * One-shot output format (`--format`, alias `--json`). "text" (default)
    * streams human-readable output to stdout; "json" emits one NDJSON event
@@ -26,6 +30,8 @@ export interface ParsedArgv {
   subcommand?: "setup" | "model" | "serve" | "doctor";
   /** Boot the headless HTTP/SSE server when subcommand=serve. */
   serveHttp: boolean;
+  /** Browser origins allowed to call the HTTP API (`--cors a,b`). */
+  cors?: string[];
   /** Custom port (`--port`). */
   port?: number;
   /** Custom bind host (`--host`). */
@@ -67,6 +73,9 @@ export function parseArgv(argv: string[]): ParsedArgv {
     } else if (a === "--host") {
       out.host = argv[i + 1];
       i++;
+    } else if (a === "--cors") {
+      out.cors = (argv[i + 1] ?? "").split(",").map((o) => o.trim()).filter(Boolean);
+      i++;
     } else if (a === "-p" || a === "--prompt") {
       out.prompt = argv[i + 1];
       i++;
@@ -92,9 +101,52 @@ export function parseArgv(argv: string[]): ParsedArgv {
     } else if (!a.startsWith("-") && out.prompt === undefined && out.subcommand === undefined) {
       // Trailing positional treated as one-shot prompt.
       out.prompt = a;
+      out.promptFromPositional = true;
+    } else if (!a.startsWith("-") && out.subcommand === undefined) {
+      out.extraPositionals = [...(out.extraPositionals ?? []), a];
     }
   }
   return out;
+}
+
+/** Subcommands routed before/inside the parser — used for typo detection. */
+export const KNOWN_SUBCOMMANDS = ["agent", "fleet", "gui", "local", "serve", "setup", "model", "doctor", "acp"] as const;
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0] ?? 0;
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j] ?? 0;
+      dp[j] = Math.min((dp[j] ?? 0) + 1, (dp[j - 1] ?? 0) + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length] ?? 0;
+}
+
+/**
+ * A bare (unquoted, non `-p`) positional becomes a one-shot prompt that runs
+ * an autonomous agent with tools. Refuse the shapes that are almost always a
+ * mistyped or unsupported subcommand instead of a prompt:
+ *   * extra bare words after it (`openseek flet up x` — the rest would be dropped)
+ *   * a single word within edit distance 2 of a known subcommand
+ * Returns an error message, or null when the prompt looks intentional.
+ */
+export function suspiciousPrompt(args: ParsedArgv): string | null {
+  if (!args.promptFromPositional || args.prompt === undefined) return null;
+  const word = args.prompt.trim();
+  if (args.extraPositionals?.length) {
+    return `unexpected arguments after "${word}": ${args.extraPositionals.join(" ")}
+` +
+      `Unknown command? Quote the whole prompt, or use -p "…". Commands: ${KNOWN_SUBCOMMANDS.join(", ")}`;
+  }
+  if (/^[a-z-]+$/.test(word)) {
+    const near = KNOWN_SUBCOMMANDS.find((c) => c !== word && editDistance(word, c) <= 2);
+    if (near) return `"${word}" looks like a mistyped command — did you mean \`openseek ${near}\`? (use -p "${word}" to send it as a prompt)`;
+  }
+  return null;
 }
 
 export const HELP_TEXT = `OpenSeek — terminal coding agent
@@ -107,13 +159,18 @@ Usage:
   openseek model              Jump to the model picker only
   openseek doctor             Print resolved config + per-field source layer
   openseek serve --http       Start HTTP/SSE API server (v0.6)
+  openseek local [url]        Find a local model server (vLLM/Ollama/LM Studio/…), test it, save config
+  openseek agent <cmd>        Background workers: run/list/status/wait/result/tail/send/cancel
+  openseek fleet <cmd>        Pipelines of jobs × stages on workers: up/status/holds/act/pause/reload
+  openseek acp                Agent Client Protocol on stdio (add to T3 Code / Zed as a local ACP command)
 
 Options:
   --provider <id>    Provider override (default: deepseek)
   --model <id>       Model override (default: deepseek-v4-flash)
   --http             (with serve) bind HTTP/SSE server
   --port <n>         (with serve) listen port (default: 7117)
-  --host <h>         (with serve) bind host (default: 127.0.0.1)
+  --host <h>         (with serve) bind host (default: 127.0.0.1); non-loopback needs OPENSEEK_SERVER_TOKEN
+  --cors <a,b>       (with serve) browser origins allowed to call the API (default: none)
   -p, --prompt       One-shot prompt
   --format <fmt>     (one-shot) output format: text (default) | json (NDJSON)
   --json             (one-shot) shorthand for --format json

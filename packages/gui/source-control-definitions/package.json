@@ -1,0 +1,25 @@
+{
+  "name": "@openseek-gui/source-control-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": {
+      "types": "./src/registry.ts",
+      "import": "./src/registry.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@openseek-gui/source-control-azure-devops": "workspace:*",
+    "@openseek-gui/source-control-bitbucket": "workspace:*",
+    "@openseek-gui/source-control-core": "workspace:*",
+    "@openseek-gui/source-control-cursor-origin": "workspace:*",
+    "@openseek-gui/source-control-forgejo": "workspace:*",
+    "@openseek-gui/source-control-gitcafe": "workspace:*",
+    "@openseek-gui/source-control-github": "workspace:*",
+    "@openseek-gui/source-control-gitlab": "workspace:*",
+    "@openseek-gui/source-control-tanstack-source": "workspace:*"
+  }
+}

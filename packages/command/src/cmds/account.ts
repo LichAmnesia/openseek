@@ -2,6 +2,7 @@ import type { Command, CommandResult } from "../types.ts";
 
 const account: Command = {
   name: "account",
+  aliases: ["org", "orgs", "switch-org"],
   description: "Display the active account / user.",
   category: "auth",
   isStub: false,
@@ -11,7 +12,7 @@ const account: Command = {
       return {
         kind: "text",
         payload: {
-          text: "account: (anonymous) — v1.0 will populate from the auth subsystem",
+          text: `account: (anonymous) — OpenSeek has no login of its own; provider: ${String(ctx.state?.currentProvider ?? "unset")} (keys come from config or env, see /connect)`,
           data: { account: null },
         },
       };

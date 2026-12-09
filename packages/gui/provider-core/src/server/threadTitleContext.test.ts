@@ -1,0 +1,45 @@
+// Adapted from pingdotgg/t3code packages/provider-core/src/server/threadTitleContext.test.ts@962ed9cb (MIT). See NOTICE.
+import { describe, expect, it } from "vite-plus/test";
+import { ChatAttachmentId } from "@openseek-gui/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@openseek-gui/shared/composerContextReferences";
+import { formatThreadTitleContext } from "./threadTitleContext.ts";
+
+describe("thread title context", () => {
+  it.each([""])("keeps attachments without bootstrap text (%j)", (prefix) => {
+    const attachments = [
+      {
+        type: "image" as const,
+        id: ChatAttachmentId.make("diagram"),
+        name: "diagram.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+      },
+    ];
+    const text = prefix + ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
+    expect(formatThreadTitleContext([{ role: "user", text, attachments }])).toEqual({
+      message: "USER:\n[Attachments: diagram.png]",
+      attachments,
+    });
+    expect(formatThreadTitleContext([{ role: "user", text }])).toEqual({
+      message: "",
+      attachments: [],
+    });
+  });
+
+  it("keeps a user's scope change despite long assistant output", () => {
+    const result = formatThreadTitleContext([
+      { role: "user", text: "Review QR sharing" },
+      { role: "assistant", text: "Old findings. ".repeat(2_000) },
+      { role: "user", text: "Focus on pairing expiry instead. Keep remote access working." },
+      { role: "assistant", text: "Implementation details. ".repeat(2_000) },
+      { role: "user", text: "Merge it when green." },
+    ]);
+    expect(result.message.length).toBeLessThanOrEqual(8_000);
+    expect(result.message).toContain("USER:\nReview QR sharing");
+    expect(result.message).toContain(
+      "USER:\nFocus on pairing expiry instead. Keep remote access working.",
+    );
+    expect(result.message).toContain("USER:\nMerge it when green.");
+    expect(result.message).toContain("ASSISTANT:\nImplementation details.");
+  });
+});

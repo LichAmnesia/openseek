@@ -11,6 +11,8 @@ export interface McpServerConfig {
   /** Stable label used by tools to address this server. */
   name: string;
   transport: McpTransport;
+  /** Set by `/mcp disable`; loadMcpConfig skips it unless includeDisabled. */
+  disabled?: boolean;
   /** stdio: child-process command (e.g. "uvx") */
   command?: string;
   /** stdio: command args */
@@ -19,6 +21,10 @@ export interface McpServerConfig {
   url?: string;
   /** stdio: extra env vars merged onto the child process */
   env?: Record<string, string>;
+  /** stdio: working directory for the child process (default: the current process cwd). */
+  cwd?: string;
+  /** sse: extra HTTP headers (e.g. Authorization) on the stream and on posted messages. */
+  headers?: Record<string, string>;
 }
 
 /** A tool advertised by an attached MCP server. */

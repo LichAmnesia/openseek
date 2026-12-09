@@ -24,6 +24,7 @@ export {
   type SlashCommandSpec,
 } from "./slash-command.ts";
 export { formatSourceTag } from "./format-source.ts";
+export { DEFAULT_DISPLAY, rowElementId, rowTimestamp, stampRows, visibleRows } from "./transcript-display.ts";
 export { Splash, type SplashProps } from "./components/Splash.tsx";
 export { Transcript, type TranscriptProps } from "./components/Transcript.tsx";
 export { Composer, type ComposerProps } from "./components/Composer.tsx";
@@ -94,6 +95,8 @@ export {
   type MountOptions,
   type UsageDisplay,
   type ToolApprovalState,
+  type TranscriptDisplay,
+  type ScrollTarget,
 } from "./types.ts";
 
 // v0.6 G6.6 — i18n

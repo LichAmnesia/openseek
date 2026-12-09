@@ -16,6 +16,7 @@ import type { Command, CommandContext, CommandResult } from "../types.ts";
  */
 const model: Command = {
   name: "model",
+  aliases: ["models"],
   description: "List models or switch the active model.",
   category: "config",
   isStub: false,

@@ -1,6 +1,7 @@
 import { test, expect, beforeEach } from "bun:test";
 import { createApp } from "../src/app.ts";
 import { openTaskStore, type TaskStore } from "@openseek/tool";
+import { mockAgent, post, reply } from "./helpers.ts";
 
 let store: TaskStore;
 let app: ReturnType<typeof createApp>;
@@ -10,7 +11,7 @@ beforeEach(() => {
   store = openTaskStore(":memory:");
   counter = 0;
   app = createApp(
-    { taskStore: store, corsOrigins: ["*"] },
+    { taskStore: store, corsOrigins: ["*"], threadsDb: ":memory:" },
     { taskStore: store, idGen: () => `th_t_${++counter}` },
   );
 });
@@ -60,32 +61,28 @@ test("DELETE /v1/threads/:id removes the thread", async () => {
 });
 
 test("POST /v1/threads/:id/messages streams SSE events", async () => {
-  await app.fetch(new Request("http://localhost/v1/threads", { method: "POST" }));
-  const res = await app.fetch(
-    new Request("http://localhost/v1/threads/th_t_1/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: "hello" }),
-    }),
+  const withAgent = createApp(
+    { taskStore: store, threadsDb: ":memory:", agent: mockAgent([reply("hi back")]).agent },
+    { taskStore: store, idGen: () => "th_t_1" },
   );
+  await withAgent.fetch(new Request("http://localhost/v1/threads", { method: "POST" }));
+  const res = await withAgent.fetch(post("/v1/threads/th_t_1/messages", { text: "hello" }));
   expect(res.status).toBe(200);
   expect(res.headers.get("Content-Type")).toContain("text/event-stream");
   const body = await res.text();
   expect(body).toContain("event: thread.id");
-  expect(body).toContain("event: message.delta");
+  expect(body).toContain("event: text-delta");
   expect(body).toContain("event: message.complete");
   expect(body).toContain("[DONE]");
 });
 
 test("POST /v1/threads/:id/messages 400 for empty body", async () => {
-  await app.fetch(new Request("http://localhost/v1/threads", { method: "POST" }));
-  const res = await app.fetch(
-    new Request("http://localhost/v1/threads/th_t_1/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    }),
+  const withAgent = createApp(
+    { taskStore: store, threadsDb: ":memory:", agent: mockAgent([]).agent },
+    { taskStore: store, idGen: () => "th_t_1" },
   );
+  await withAgent.fetch(new Request("http://localhost/v1/threads", { method: "POST" }));
+  const res = await withAgent.fetch(post("/v1/threads/th_t_1/messages", {}));
   expect(res.status).toBe(400);
 });
 
@@ -143,7 +140,7 @@ test("OPTIONS preflight returns 204 + CORS headers", async () => {
 });
 
 test("CORS allowlist honors specific origin", async () => {
-  const local = createApp({ taskStore: store, corsOrigins: ["https://app.dev"] });
+  const local = createApp({ taskStore: store, corsOrigins: ["https://app.dev"], threadsDb: ":memory:" });
   const yes = await local.fetch(
     new Request("http://localhost/healthz", { headers: { Origin: "https://app.dev" } }),
   );

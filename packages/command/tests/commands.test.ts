@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { describe, test, expect } from "bun:test";
 import { builtinCommands } from "../src/index.ts";
 import type { Command, CommandContext } from "../src/types.ts";
 
@@ -67,9 +67,9 @@ test("/session prints state lines", async () => {
   expect(r.payload.text).toContain("model:");
 });
 
-test("/share reports message count", async () => {
+test("/share emits share-session", async () => {
   const r = await find("share").handle({ session: freshSession({ messages: [{}, {}] }) });
-  expect(r.payload.text).toContain("2 message");
+  expect(r.payload.action).toBe("share-session");
 });
 
 test("/copy returns copy-last action", async () => {
@@ -161,14 +161,13 @@ test("/logout clears state.token + state.account", async () => {
   expect(state.account).toBeUndefined();
 });
 
-test("/account shows anonymous by default + flags v1.0 subsystem", async () => {
-  // T6 anti-lie: empty state must say "(anonymous)" AND mark itself as a
-  // v1.0 subsystem placeholder so users don't think they're logged out by
-  // accident.
-  const r = await find("account").handle({});
+test("/account shows anonymous by default and explains where credentials live", async () => {
+  // T6 anti-lie: users must not think they were logged out by accident.
+  const r = await find("account").handle({ state: { currentProvider: "deepseek" } });
   const text = r.payload.text ?? "";
   expect(text).toContain("anonymous");
-  expect(text).toMatch(/v1\.0|subsystem/i);
+  expect(text).toContain("deepseek");
+  expect(text).not.toMatch(/v1\.\d/);
 });
 
 test("/usage reads counters from state (UsageDisplay shape: totalIn/totalOut/cacheRead)", async () => {
@@ -279,7 +278,8 @@ test("/agents on empty registry shows honest fallback (no fake hard-coded list)"
   const text = r.payload.text ?? "";
   expect(text).not.toContain("general");
   expect(text).not.toContain("research");
-  expect(text).toMatch(/v1\.0|registered|registry/i);
+  expect(text).toMatch(/registered/i);
+  expect(text).not.toMatch(/v1\.\d/);
 });
 
 test("/agents reads ctx.state.agents when a real registry is wired", async () => {
@@ -288,11 +288,11 @@ test("/agents reads ctx.state.agents when a real registry is wired", async () =>
   expect(r.payload.text).toContain("auditor");
 });
 
-test("/tasks reports empty by default + flags v1.0 subsystem (T6 anti-lie)", async () => {
+test("/tasks reports empty by default", async () => {
   const r = await find("tasks").handle({});
   const text = r.payload.text ?? "";
   expect(text).toContain("no tasks");
-  expect(text).toMatch(/v1\.0|subsystem/i);
+  expect(text).not.toMatch(/v1\.\d/);
 });
 
 // ── skills category ──
@@ -302,19 +302,13 @@ test("/skills install <spec> emits install-skill action", async () => {
   expect(r.payload.action).toBe("install-skill");
 });
 
-test("/plugin reports empty list + flags v1.0 subsystem (T6 anti-lie)", async () => {
+test("/plugin reports empty list", async () => {
   const r = await find("plugin").handle({});
   const text = r.payload.text ?? "";
   expect(text).toContain("no plugins");
-  expect(text).toMatch(/v1\.0|subsystem/i);
+  expect(text).not.toMatch(/v1\.\d/);
 });
 
-test("/mcp reports empty list + flags v1.0 subsystem (T6 anti-lie)", async () => {
-  const r = await find("mcp").handle({});
-  const text = r.payload.text ?? "";
-  expect(text).toContain("no MCP");
-  expect(text).toMatch(/v1\.0|subsystem/i);
-});
 
 test("/init creates .openseek directory", async () => {
   const fs = await import("node:fs");
@@ -406,9 +400,9 @@ test("/help all returns a flat list", async () => {
   expect(text).toContain("2 commands total");
 });
 
-test("/upgrade signals no upstream registry", async () => {
+test("/upgrade says how to upgrade", async () => {
   const r = await find("upgrade").handle({});
-  expect(r.payload.text).toContain("no-op");
+  expect(r.payload.text).toContain("openseek@latest");
 });
 
 // ── advanced category ──
@@ -443,9 +437,35 @@ test("/debug toggles debug flag", async () => {
 
 // ── stub coverage ──
 
-test("a stub command returns the standard message", async () => {
-  const stub = builtinCommands.find((c) => c.isStub);
-  if (!stub) throw new Error("expected at least one stub command");
-  const r = await stub.handle({});
-  expect(r.payload.text).toContain("v1.0 will implement");
+describe("/fleet", () => {
+  const run = async (args: string[]) => {
+    const calls: string[][] = [];
+    const cmd = builtinCommands.find((c) => c.name === "fleet");
+    const r = await cmd?.handle({
+      args,
+      cwd: "/tmp",
+      spawn: async (argv: string[]) => {
+        calls.push(argv);
+        return { stdout: "fleet t running\n", stderr: "", exitCode: 0 };
+      },
+    } as never);
+    return { calls, text: (r?.payload as { text: string }).text };
+  };
+
+  test("defaults to status and shows the CLI's output", async () => {
+    const { calls, text } = await run([]);
+    expect(calls[0]?.slice(-2)).toEqual(["fleet", "status"]);
+    expect(text).toBe("fleet t running");
+  });
+
+  test("a bare name means status of that fleet; read verbs pass through", async () => {
+    expect((await run(["ob314"])).calls[0]?.slice(-3)).toEqual(["fleet", "status", "ob314"]);
+    expect((await run(["holds", "ob314"])).calls[0]?.slice(-3)).toEqual(["fleet", "holds", "ob314"]);
+  });
+
+  test("root actions are not runnable from the TUI", async () => {
+    const { calls, text } = await run(["act", "t", "a", "reject"]);
+    expect(calls).toEqual([]);
+    expect(text).toContain("usage");
+  });
 });

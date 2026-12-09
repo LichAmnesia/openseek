@@ -12,6 +12,8 @@ import {
   setAgentSpawnDeps,
   type ToolMode,
 } from "@openseek/tool";
+import { getLspRouter } from "@openseek/tool";
+import { startMcp } from "./mcp-host.ts";
 import type { ConfigSources, LLMProvider, OpenSeekMessage, WalletInfo } from "@openseek/provider";
 import {
   compactNow,
@@ -22,9 +24,13 @@ import {
 } from "@openseek/session";
 import {
   applyOutputStyle,
+  DEFAULT_DISPLAY,
   mountTui,
   setCurrentTheme,
+  stampRows,
   type OutputStyle,
+  type ScrollTarget,
+  type TranscriptDisplay,
   type TranscriptMessage,
   type ToolApprovalState,
   type SlashCommandSpec,
@@ -36,15 +42,21 @@ import {
 import { addCost, type CostState } from "./boot.ts";
 import { runBootSideEffects } from "./boot-side-effects.ts";
 import { cycleEffort, cycleMode } from "./cycle.ts";
+import { createHerdrReporter } from "./herdr-report.ts";
 import { attachProcessSignals, createInflightTracker, waitForInflight } from "./lifecycle.ts";
 import { mergeAssistant, mergeUsage } from "./merge.ts";
 import { dispatchSlash } from "./runtime-switch.ts";
+import { createSessionController } from "./session-controller.ts";
+import { createSessionStore } from "./session-store.ts";
+import { createTurnSnapshots } from "./turn-snapshot.ts";
 import { createRouting, userMessage, userRow } from "./wire.ts";
 import { missingApiKeyMessage, providerRequiresApiKey } from "./provider-auth.ts";
 import {
   applyColorMode,
   appendDebugLogLine,
+  composeInExternalEditor,
   installSkillFromSpec,
+  openInExternalEditor,
   type ColorMode,
   type DebugLogEntry,
 } from "./slash-effects.ts";
@@ -71,8 +83,18 @@ export interface InteractiveResult {
   switchTo?: InteractiveOpts;
 }
 
+// Survives the re-mount that /model and /provider do.
+let lastDisplay: TranscriptDisplay = DEFAULT_DISPLAY;
+
 export async function runInteractive(opts: InteractiveOpts): Promise<InteractiveResult> {
-  const [messages, setMessages] = createSignal<TranscriptMessage[]>([]);
+  const [messages, setRawMessages] = createSignal<TranscriptMessage[]>([]);
+  const setMessages = (
+    next: TranscriptMessage[] | ((prev: TranscriptMessage[]) => TranscriptMessage[]),
+  ): void => {
+    setRawMessages((prev) => stampRows(typeof next === "function" ? next(prev) : next));
+  };
+  const [display, setDisplay] = createSignal<TranscriptDisplay>(lastDisplay);
+  const [scrollTarget, setScrollTarget] = createSignal<ScrollTarget | null>(null);
   const [status, setStatus] = createSignal<TuiStatus>("idle");
   const [draft, setDraft] = createSignal("");
   const [mode, setMode] = createSignal<ToolMode>("agent");
@@ -196,6 +218,46 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
     cwd: process.cwd(),
   });
   const wireMessages: OpenSeekMessage[] = [];
+  const copyToClipboard = (text: string): boolean =>
+    mountHandle?.renderer.copyToClipboardOSC52(text) ?? false;
+  // Hands the terminal to $VISUAL/$EDITOR and repaints afterwards.
+  const editorDeps = {
+    suspend: () => {
+      mountHandle?.renderer.suspend();
+      mountHandle?.renderer.currentRenderBuffer.clear();
+    },
+    resume: () => {
+      mountHandle?.renderer.currentRenderBuffer.clear();
+      mountHandle?.renderer.resume();
+      mountHandle?.renderer.requestRender();
+    },
+    run: async (cmd: string[]) => {
+      await Bun.spawn(cmd, { stdin: "inherit", stdout: "inherit", stderr: "inherit" }).exited;
+    },
+  };
+  const sessionCtl = createSessionController(
+    {
+      cwd: process.cwd(),
+      provider: () => opts.provider.id,
+      model: () => opts.modelId,
+      rows: messages,
+      setRows: (rows) => setMessages(rows),
+      wire: wireMessages,
+      // Deferred: the composer clears itself right after dispatching a slash
+      // command, which would otherwise wipe a draft set synchronously.
+      setDraft: (text) => queueMicrotask(() => setDraft(text)),
+      setIdle: () => setStatus("idle"),
+      note: appendSystemRow,
+      isBusy: () => inflight.current() !== null,
+      display,
+      scrollToRow: (rowId) => setScrollTarget({ rowId, nonce: Date.now() }),
+      copy: copyToClipboard,
+      openInEditor: async (path) => {
+        await openInExternalEditor(path, editorDeps);
+      },
+    },
+    { store: createSessionStore(), snapshots: createTurnSnapshots({ cwd: process.cwd() }) },
+  );
 
   const routing = createRouting({
     appendRow(row) {
@@ -229,6 +291,7 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
   }
 
   const approvalQueue: ApprovalQueueItem[] = [];
+  const herdr = createHerdrReporter(); // C6: no-op outside a Herdr pane
   let activeApproval: ApprovalQueueItem | undefined;
 
   const showNextApproval = (): void => {
@@ -242,6 +305,7 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
       args: req.input,
       permission: req.permission,
     });
+    herdr.blocked(`approve tool: ${req.name}`);
   };
 
   const settleApproval = (item: ApprovalQueueItem, approved: boolean): void => {
@@ -255,6 +319,7 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
     appendSystemRow(`${approved ? "approved" : "denied"} tool: ${item.req.name}`);
     item.resolve(approved);
     showNextApproval();
+    if (!activeApproval) herdr.working();
   };
 
   const finishApproval = (approved: boolean): void => {
@@ -276,13 +341,17 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
     name: string,
     args: string[],
   ): Promise<CommandResult | null> => {
-    const resolvedName = name === "quit" ? "exit" : name;
-    const cmd = commands.get(resolvedName);
+    const cmd = commands.get(name);
     if (!cmd) return null;
     commandState.currentProvider = opts.provider.id;
-    commandState.allCommands = commands
-      .list()
-      .map((c) => ({ name: c.name, description: c.description, category: c.category }));
+    commandState.sessionId = sessionCtl.id();
+    commandState.sessionTitle = sessionCtl.title();
+    commandState.allCommands = commands.list().map((c) => ({
+      name: c.name,
+      description: c.description,
+      category: c.category,
+      aliases: c.aliases,
+    }));
     if (usage()) commandState.usage = usage();
     const session: NonNullable<CommandContext["session"]> = {
       messages: wireMessages,
@@ -300,108 +369,126 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
     });
   };
 
-  const actions: TuiActions = {
-    onSubmit(text) {
-      if (inflight.current()) {
-        appendSystemRow(
-          "current turn is still running — press Ctrl+C to cancel before submitting again",
-        );
-        return;
-      }
-      if (providerRequiresApiKey(opts.provider) && !opts.apiKey) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `e${Date.now()}`,
-            kind: "error",
-            text: missingApiKeyMessage(opts.provider),
-          },
-        ]);
-        return;
-      }
-      setMessages((prev) => [...prev, userRow(text)]);
-      wireMessages.push(userMessage(text));
-      pushSubmitHistory(text);
-      setStatus("streaming");
-
-      abortCtl = new AbortController();
-      const ctl = abortCtl;
-      // Bug 3.2 / critic-loop fix: each accepted submit gets a fresh epoch.
-      // This prevents a late event from a prior iterator from sharing the
-      // next turn's routing token and corrupting transcript/history.
-      const turnEpoch = routing.bumpEpoch();
-      const styled = applyOutputStyle(wireMessages, outputStyle());
-      // T1: /break-cache toggled `commandState.breakCache=true` and we
-      // consume it here exactly once — strip it before runSession so a
-      // subsequent submit (without re-running /break-cache) reverts to
-      // normal cached behavior. The session runner reads `state.breakCache`
-      // and strips any cache_control breakpoints from the outbound payload.
-      const breakCache = commandState.breakCache === true;
-      if (breakCache) commandState.breakCache = false;
-      // Post-v1.0 D-class /fast: when commandState.fastMode is ON and the
-      // current model has a `fastVariant`, swap to the variant for THIS
-      // turn only. Status bar + transcript label keep showing the nominal
-      // model — the swap is invisible to the user except via cost. We do
-      // NOT clear fastMode: it stays ON across turns until the user
-      // toggles it again (matches the handler's idempotent toggle).
-      const fastModeOn = commandState.fastMode === true;
-      const effectiveModel =
-        fastModeOn && cap.fastVariant ? cap.fastVariant : opts.modelId;
-      // capability for the effective model. When swapping (anthropic /
-      // mikan have per-model caps) this picks up the variant's tighter
-      // context window; for openai-compat factories it's identical.
-      const effectiveCap =
-        effectiveModel === opts.modelId ? cap : opts.provider.capability(effectiveModel);
-      const state: SessionState = {
-        messages: styled,
-        mode: mode(),
-        reasoningEffort: effort(),
-        model: effectiveModel,
-        provider: opts.provider.id,
-        breakCache,
-      };
-
-      // F5 P0-GAP #3: identity-tracking inflight slot — see lifecycle.ts.
-      inflight.track(
-        (async () => {
-          for await (const evt of runSession(state, {
-            provider: opts.provider,
-            model: effectiveModel,
-            tools: tools.toMap(),
-            capability: effectiveCap,
-            apiKey: opts.apiKey,
-            baseURL: opts.baseURL,
-            signal: ctl.signal,
-            reasoningEffort: effort(),
-            approveToolCall: requestToolApproval,
-          })) {
-            // Counter wiring for /stats. We tap the same event stream
-            // routing.apply consumes — single source of truth, no
-            // duplicate event listener path to keep in sync.
-            if (evt.type === "tool-call") commandStats.toolCalls += 1;
-            else if (evt.type === "error") commandStats.errors += 1;
-            else if (evt.type === "turn-end") commandStats.turns += 1;
-            // T3 /debug — append routing events (skipping high-rate
-            // text-delta / thinking-delta) when the user has toggled
-            // debug ON. No-op when disabled (cheap predicate).
-            if (debugEnabled() && evt.type !== "text-delta" && evt.type !== "thinking-delta") {
-              appendDebugLog({ ts: new Date().toISOString(), type: evt.type });
-            }
-            routing.apply(evt, turnEpoch);
-          }
-        })(),
+  // `shown` is what the transcript shows: /init and /review send a long prompt
+  // to the model but show just the command.
+  const submitTurn = (text: string, shown: string = text): void => {
+    if (inflight.current()) {
+      appendSystemRow(
+        "current turn is still running — press Ctrl+C to cancel before submitting again",
       );
-    },
+      return;
+    }
+    if (providerRequiresApiKey(opts.provider) && !opts.apiKey) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `e${Date.now()}`,
+          kind: "error",
+          text: missingApiKeyMessage(opts.provider),
+        },
+      ]);
+      return;
+    }
+    const turn = sessionCtl.beginTurn(shown);
+    setMessages((prev) => [...prev, userRow(shown)]);
+    wireMessages.push(userMessage(text));
+    // Before the model runs, so a crash or /new mid-turn cannot lose the message.
+    sessionCtl.persist();
+    pushSubmitHistory(shown);
+    setStatus("streaming");
+
+    abortCtl = new AbortController();
+    const ctl = abortCtl;
+    // Bug 3.2 / critic-loop fix: each accepted submit gets a fresh epoch.
+    // This prevents a late event from a prior iterator from sharing the
+    // next turn's routing token and corrupting transcript/history.
+    const turnEpoch = routing.bumpEpoch();
+    const styled = applyOutputStyle(wireMessages, outputStyle());
+    // T1: /break-cache toggled `commandState.breakCache=true` and we
+    // consume it here exactly once — strip it before runSession so a
+    // subsequent submit (without re-running /break-cache) reverts to
+    // normal cached behavior. The session runner reads `state.breakCache`
+    // and strips any cache_control breakpoints from the outbound payload.
+    const breakCache = commandState.breakCache === true;
+    if (breakCache) commandState.breakCache = false;
+    // Post-v1.0 D-class /fast: when commandState.fastMode is ON and the
+    // current model has a `fastVariant`, swap to the variant for THIS
+    // turn only. Status bar + transcript label keep showing the nominal
+    // model — the swap is invisible to the user except via cost. We do
+    // NOT clear fastMode: it stays ON across turns until the user
+    // toggles it again (matches the handler's idempotent toggle).
+    const fastModeOn = commandState.fastMode === true;
+    const effectiveModel =
+      fastModeOn && cap.fastVariant ? cap.fastVariant : opts.modelId;
+    // capability for the effective model. When swapping (anthropic /
+    // mikan have per-model caps) this picks up the variant's tighter
+    // context window; for openai-compat factories it's identical.
+    const effectiveCap =
+      effectiveModel === opts.modelId ? cap : opts.provider.capability(effectiveModel);
+    const state: SessionState = {
+      messages: styled,
+      mode: mode(),
+      reasoningEffort: effort(),
+      model: effectiveModel,
+      provider: opts.provider.id,
+      breakCache,
+    };
+
+    // F5 P0-GAP #3: identity-tracking inflight slot — see lifecycle.ts.
+    herdr.working();
+    inflight.track(
+      (async () => {
+        await turn.snapshot();
+        for await (const evt of runSession(state, {
+          provider: opts.provider,
+          model: effectiveModel,
+          tools: tools.toMap(),
+          capability: effectiveCap,
+          apiKey: opts.apiKey,
+          baseURL: opts.baseURL,
+          signal: ctl.signal,
+          reasoningEffort: effort(),
+          approveToolCall: requestToolApproval,
+          lspRouter: getLspRouter(),
+        })) {
+          // Counter wiring for /stats. We tap the same event stream
+          // routing.apply consumes — single source of truth, no
+          // duplicate event listener path to keep in sync.
+          if (evt.type === "tool-call") commandStats.toolCalls += 1;
+          else if (evt.type === "error") commandStats.errors += 1;
+          else if (evt.type === "turn-end") commandStats.turns += 1;
+          // T3 /debug — append routing events (skipping high-rate
+          // text-delta / thinking-delta) when the user has toggled
+          // debug ON. No-op when disabled (cheap predicate).
+          if (debugEnabled() && evt.type !== "text-delta" && evt.type !== "thinking-delta") {
+            appendDebugLog({ ts: new Date().toISOString(), type: evt.type });
+          }
+          routing.apply(evt, turnEpoch);
+        }
+      })().finally(() => {
+        sessionCtl.persist();
+        herdr.idle();
+      }),
+    );
+  };
+
+  const mcp = startMcp(process.cwd());
+
+  const actions: TuiActions = {
+    onSubmit: (text) => submitTurn(text),
     onCancel() {
       abortCtl?.abort();
     },
     async onExit() {
+      const released = herdr.release();
       abortCtl?.abort();
       // Bug 3.3 fix: drain the in-flight iterator before destroying the
       // mount, with a 2s safety timeout in case the abort doesn't propagate.
       await waitForInflight(() => inflight.current(), 2000);
+      await mcp.close();
       await mountHandle?.destroy();
       mountDestroyed = true;
+      await released;
       resolveResult?.({ exitCode: 0 });
     },
     onModeChange() {
@@ -433,8 +520,11 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
           },
           appendRow: (row) => setMessages((prev) => [...prev, row]),
           clearMessages: () => {
+            // The old session is already on disk; /sessions can bring it back.
+            // /new has emptied wireMessages by now, so do not persist here.
             setMessages([]);
             wireMessages.length = 0;
+            sessionCtl.reset();
             setStatus("idle");
           },
           resolveResult: (r) => resolveResult?.(r),
@@ -461,8 +551,7 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
           // so it works over SSH and tmux (with set-clipboard on).
           // Returns false if the terminal advertises no OSC52 support;
           // applyCommandResult surfaces that to the user.
-          copyToClipboard: (textToCopy) =>
-            mountHandle?.renderer.copyToClipboardOSC52(textToCopy) ?? false,
+          copyToClipboard,
           // T2: /color env switch — flips the *_COLOR env vars so child
           // processes (and any later spawned writers) inherit the chosen
           // mode. The TUI itself runs through opentui, which doesn't
@@ -488,6 +577,19 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
             setVimEnabled(on);
             if (on) setVimSubMode("insert");
           },
+          sessionOps: sessionCtl,
+          toggleDisplay: (key) => {
+            const next = { ...display(), [key]: !display()[key] };
+            lastDisplay = next;
+            setDisplay(next);
+            return next[key];
+          },
+          composeInEditor: async () => {
+            const text = await composeInExternalEditor(draft(), editorDeps);
+            if (text === null) appendSystemRow("editor: set $VISUAL or $EDITOR first.");
+            else if (text.length > 0) setDraft(text);
+          },
+          submitPrompt: submitTurn,
         },
         cmd,
       ).catch((err) => {
@@ -530,12 +632,15 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
       submitHistory,
       vimEnabled,
       vimSubMode,
+      display,
+      scrollTarget,
     },
     actions,
     provider: opts.provider.id,
     model: opts.modelId,
     mode: mode(),
   });
+  herdr.idle();
 
   // Bug 3.1 fix: register process-level signal hooks ONCE per process via
   // attachProcessSignals — pre-fix, this `process.on(...)` pair fired on
@@ -554,7 +659,10 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
       resolve(r);
     };
     resolveResult = settle;
-    setSignalResolver(() => settle({ exitCode: 0 }));
+    setSignalResolver(() => {
+      // Signal exit skips onExit — release the Herdr pane here too (no-op outside Herdr).
+      void Promise.allSettled([herdr.release(), mcp.close()]).finally(() => settle({ exitCode: 0 }));
+    });
   });
 }
 
@@ -563,13 +671,15 @@ export async function runInteractive(opts: InteractiveOpts): Promise<Interactive
 // stays under the 250-LOC budget (post-F3 refactor).
 export { mergeAssistant, mergeUsage } from "./merge.ts";
 
-function buildSlashCommandSpecs(commands: Command[]): SlashCommandSpec[] {
-  const extras: SlashCommandSpec[] = [
-    { name: "/provider", description: "Switch provider (and re-pick model)" },
-    { name: "/quit", description: "Alias for /exit" },
-  ];
-  return [...commands.map((cmd) => ({ name: `/${cmd.name}`, description: cmd.description })), ...extras]
-    .sort((a, b) => a.name.localeCompare(b.name));
+export function buildSlashCommandSpecs(commands: Command[]): SlashCommandSpec[] {
+  const specs: SlashCommandSpec[] = [{ name: "/provider", description: "Switch provider (and re-pick model)" }];
+  for (const cmd of commands) {
+    specs.push({ name: `/${cmd.name}`, description: cmd.description });
+    for (const alias of cmd.aliases ?? []) {
+      specs.push({ name: `/${alias}`, description: `Alias for /${cmd.name}` });
+    }
+  }
+  return specs.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function effortToCommand(effort: ReasoningEffort): NonNullable<CommandContext["session"]>["effort"] {

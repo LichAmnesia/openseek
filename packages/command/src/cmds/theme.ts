@@ -4,6 +4,7 @@ const THEMES = ["default", "dark", "light", "high-contrast"] as const;
 
 const theme: Command = {
   name: "theme",
+  aliases: ["themes"],
   description: "Get or set the TUI theme.",
   category: "config",
   isStub: false,

@@ -1,5 +1,4 @@
 // Command surface for OpenSeek slash commands.
-// v0.4 G4.1/G4.2: 108 stable command names, ~50 with real impls.
 
 export type CommandCategory =
   | "session"
@@ -31,8 +30,8 @@ export interface CommandResult {
 }
 
 /**
- * Minimal context handed to each command. Most fields are optional so stub
- * commands can be exercised in isolation under tests with `{}`.
+ * Minimal context handed to each command. Most fields are optional so commands
+ * can be exercised in isolation under tests with `{}`.
  */
 export interface CommandContext {
   cwd?: string;
@@ -59,9 +58,11 @@ export interface CommandContext {
 
 export interface Command {
   name: string;
+  /** Extra names that resolve to this command (e.g. /resume → /sessions). */
+  aliases?: readonly string[];
   description: string;
   category: CommandCategory;
-  /** When true, handler returns a stock "v1.0 will implement" message. */
+  /** Must stay false for built-ins; the coverage gate enforces zero placeholders. */
   isStub: boolean;
   handle: (ctx: CommandContext) => Promise<CommandResult>;
 }

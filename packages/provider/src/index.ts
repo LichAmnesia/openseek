@@ -19,6 +19,8 @@ export type {
 
 export {
   loadConfig,
+  providerApiKey,
+  providerApiKeyEnvNames,
   type ConfigSource,
   type ConfigSources,
   type ResolvedConfig,
@@ -31,6 +33,15 @@ export {
 } from "./save-config.ts";
 
 export { extractReasoning, replayReasoning } from "./transform.ts";
+export {
+  LOCAL_PROVIDER_IDS,
+  normalizeBaseURL,
+  probeEndpoint,
+  providerForServer,
+  scanLocalEndpoints,
+  WELL_KNOWN_LOCAL_ENDPOINTS,
+} from "./local-discovery.ts";
+export type { DiscoveredModel, LocalServerKind, ProbeResult } from "./local-discovery.ts";
 
 export {
   createOpenAICompatProvider,

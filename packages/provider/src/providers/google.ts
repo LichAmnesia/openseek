@@ -3,7 +3,9 @@
 // should be encoded as Gemini contents/parts rather than chat-completion
 // messages.
 
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
+// Loaded on first use: most setups never pick this provider, and its SDK is large to keep in
+// every process (the GUI server, the CLI) that only lists providers.
+const createGoogleGenerativeAI = ((...args) => (require("@ai-sdk/google") as typeof import("@ai-sdk/google")).createGoogleGenerativeAI(...args)) as typeof import("@ai-sdk/google").createGoogleGenerativeAI;
 import type { LanguageModel } from "ai";
 import type {
   LLMProvider,

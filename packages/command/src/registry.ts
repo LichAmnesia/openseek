@@ -2,20 +2,23 @@ import type { Command, CommandCategory } from "./types.ts";
 
 export class CommandRegistry {
   private cmds = new Map<string, Command>();
+  private aliases = new Map<string, string>();
 
   register(cmd: Command): void {
-    if (this.cmds.has(cmd.name)) {
-      throw new Error(`command already registered: ${cmd.name}`);
+    for (const name of [cmd.name, ...(cmd.aliases ?? [])]) {
+      if (this.has(name)) throw new Error(`command already registered: ${name}`);
     }
     this.cmds.set(cmd.name, cmd);
+    for (const alias of cmd.aliases ?? []) this.aliases.set(alias, cmd.name);
   }
 
+  /** Look a command up by name or alias. */
   get(name: string): Command | undefined {
-    return this.cmds.get(name);
+    return this.cmds.get(this.aliases.get(name) ?? name);
   }
 
   has(name: string): boolean {
-    return this.cmds.has(name);
+    return this.cmds.has(name) || this.aliases.has(name);
   }
 
   list(): Command[] {

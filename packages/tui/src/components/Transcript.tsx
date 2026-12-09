@@ -11,18 +11,22 @@
 // so the input's handleKeyPress returns false and the renderer-level
 // useKeyboard listener still fires).
 
-import { Index, type JSX, type Accessor } from "solid-js";
+import { Index, Show, type JSX, type Accessor } from "solid-js";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { MessageRow } from "./MessageRow.tsx";
-import type { TranscriptMessage } from "../types.ts";
+import { defaultTheme } from "../theme.ts";
+import { DEFAULT_DISPLAY, rowElementId, rowTimestamp, visibleRows } from "../transcript-display.ts";
+import type { TranscriptDisplay, TranscriptMessage } from "../types.ts";
 
 export interface TranscriptProps {
   messages: Accessor<TranscriptMessage[]>;
   /** Receives the ScrollBox renderable so the parent can scrollBy. */
   scrollRef?: (el: ScrollBoxRenderable) => void;
+  display?: Accessor<TranscriptDisplay>;
 }
 
 export function Transcript(props: TranscriptProps): JSX.Element {
+  const display = (): TranscriptDisplay => props.display?.() ?? DEFAULT_DISPLAY;
   return (
     <scrollbox
       ref={(el: ScrollBoxRenderable) => props.scrollRef?.(el)}
@@ -47,7 +51,16 @@ export function Transcript(props: TranscriptProps): JSX.Element {
         position, so the same renderable instance survives and opentui's
         MarkdownRenderable applies the incremental `content` setter.
       */}
-      <Index each={props.messages()}>{(m) => <MessageRow msg={m()} />}</Index>
+      <Index each={visibleRows(props.messages(), display())}>
+        {(m) => (
+          <box id={rowElementId(m().id)} flexDirection="column" flexShrink={0}>
+            <Show when={rowTimestamp(m(), display())}>
+              {(time: Accessor<string>) => <text fg={defaultTheme.dim}>{time()}</text>}
+            </Show>
+            <MessageRow msg={m()} />
+          </box>
+        )}
+      </Index>
     </scrollbox>
   );
 }

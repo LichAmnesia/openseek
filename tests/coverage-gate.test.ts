@@ -6,10 +6,9 @@
 //     file at packages/tool/tests/<name>.test.ts, AND that file must contain
 //     at least one expect() that actually invokes tool.call() (not just
 //     imports the module).
-//  2. Command gate (108): every command in builtinCommands must have its own
-//     handler tested in packages/command/tests/cmds/<name>.test.ts OR be
-//     covered by a category sweep in commands.test.ts. We pick the
-//     stricter rule: every name must appear in at least one .test.ts file.
+//  2. Command gate: every command in builtinCommands must appear in a test, and
+//     none may be a placeholder. The set follows OpenCode's
+//     (docs/SLASH-COMMANDS.md); see OPENCODE_COMMANDS below.
 //  3. Provider gate (27): every provider must appear in capability-matrix
 //     test (already exists; this gate just asserts the test still covers
 //     all 27 ids and that listProviders.length matches).
@@ -27,7 +26,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { builtinTools } from "../packages/tool/src/index.ts";
-import { builtinCommands } from "../packages/command/src/index.ts";
+import { builtinCommands, defaultRegistry } from "../packages/command/src/index.ts";
 import { listProviders } from "../packages/provider/src/index.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..");
@@ -57,9 +56,7 @@ const STUB_ALLOWLIST = {
     // synthetic_output: debug-only echo, intentionally minimal.
     // (still real; not a stub but has a fixed contract — keep out of allowlist)
   ]),
-  // Commands use the cmd.isStub field directly (no manual allowlist needed).
-  // The gate detects stubs dynamically via builtinCommands[i].isStub === true.
-  commands: undefined as never,
+  // Commands have no allowlist: a placeholder command fails the gate outright.
   providers: new Set<string>([
     // Providers with no real-API smoke yet. Capability matrix is real,
     // but live request hasn't been verified. Tracked so we don't claim
@@ -83,6 +80,22 @@ interface CoverageEntry {
   isStub: boolean;
   isInAllowlist: boolean;
 }
+
+/**
+ * OpenCode's built-in slash commands and aliases, from its TUI sources,
+ * command/index.ts and docs/tui.mdx. docs/SLASH-COMMANDS.md maps each to its
+ * OpenSeek implementation.
+ */
+const OPENCODE_COMMANDS = [
+  "agents", "clear", "compact", "connect", "continue", "copy", "details", "editor", "exit",
+  "export", "fork", "help", "init", "mcps", "models", "new", "org", "orgs", "q", "quit", "redo",
+  "rename", "resume", "review", "sessions", "share", "skills", "status", "summarize", "switch-org",
+  "themes", "thinking", "timeline", "timestamps", "toggle-thinking", "toggle-timestamps", "undo",
+  "unshare", "variants",
+];
+
+/** Strings a command must never show the user. */
+const PLACEHOLDER_TEXT = /will implement|will populate|not yet implemented|placeholder|\[stub\]|\bv1\.\d/i;
 
 function scanTestFile(absPath: string): { exists: boolean; invokesCall: boolean } {
   if (!existsSync(absPath)) return { exists: false, invokesCall: false };
@@ -182,54 +195,46 @@ describe("coverage gate: commands", () => {
     const escaped = cmd.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const re = new RegExp(`["'\`]${escaped}["'\`]|cmds/${escaped}\\b`);
     const referenced = re.test(concatenated);
-    // Trust the cmd.isStub flag set by the command author.
-    const isStub = (cmd as { isStub?: boolean }).isStub === true;
+    const isStub = cmd.isStub === true;
     commandReport.push({
       name: cmd.name,
       testFile: referenced ? "(referenced in commands tests)" : undefined,
       hasRealTest: referenced,
       isStub,
-      isInAllowlist: isStub, // for stubs, the count+sweep gates count as the allowlist
+      isInAllowlist: false,
     });
   }
 
-  test("every NON-STUB command is referenced (quoted) in a test file", () => {
-    const orphaned = commandReport
-      .filter((c) => !c.isStub && !c.testFile)
-      .map((c) => c.name);
+  test("every command is referenced (quoted) in a test file", () => {
+    const orphaned = commandReport.filter((c) => !c.testFile).map((c) => c.name);
     expect(orphaned).toEqual([]);
   });
 
-  test("STUB SWEEP: every stub command's handle() returns the v1.x placeholder", async () => {
-    const stubs = builtinCommands.filter((c) => (c as { isStub?: boolean }).isStub);
-    const failures: string[] = [];
-    for (const cmd of stubs) {
-      try {
-        const r = await cmd.handle({});
-        const text =
-          r && typeof r === "object" && "payload" in r && r.payload &&
-          typeof r.payload === "object" && "text" in r.payload
-            ? String((r.payload as { text: unknown }).text)
-            : "";
-        if (!/v1\.\d.* implement|not yet implemented|\[stub\]/i.test(text)) {
-          failures.push(`${cmd.name} → "${text.slice(0, 60)}"`);
-        }
-      } catch (err) {
-        failures.push(`${cmd.name} (threw: ${err instanceof Error ? err.message : String(err)})`);
-      }
+  test("zero placeholder commands", () => {
+    expect(builtinCommands.filter((c) => c.isStub).map((c) => c.name)).toEqual([]);
+  });
+
+  test("no command source shows placeholder text", () => {
+    const dir = join(REPO_ROOT, "packages/command/src/cmds");
+    const offenders: string[] = [];
+    for (const file of readdirSync(dir)) {
+      const code = readFileSync(join(dir, file), "utf8")
+        .split("\n")
+        .filter((line) => !line.trim().startsWith("//") && !line.trim().startsWith("*"))
+        .join("\n");
+      if (PLACEHOLDER_TEXT.test(code)) offenders.push(file);
     }
-    if (failures.length > 0) console.error("Stub sweep failures:", failures);
-    expect(failures).toEqual([]);
+    expect(offenders).toEqual([]);
   });
 
-  test("stub count is at most 58 (G4.2 ceiling: ≥50 must be real)", () => {
-    const stubCount = builtinCommands.filter((c) => (c as { isStub?: boolean }).isStub)
-      .length;
-    expect(stubCount).toBeLessThanOrEqual(58);
+  test("every OpenCode command resolves to a real OpenSeek command", () => {
+    const registry = defaultRegistry();
+    const missing = OPENCODE_COMMANDS.filter((n) => registry.get(n)?.isStub !== false);
+    expect(missing).toEqual([]);
   });
 
-  test("command count is exactly 108 (sanity)", () => {
-    expect(builtinCommands.length).toBe(108);
+  test("command count is exactly 66 (sanity)", () => {
+    expect(builtinCommands.length).toBe(66);
   });
 
   ;(globalThis as Record<string, unknown>)["__commandCoverageReport__"] = commandReport;
@@ -343,7 +348,7 @@ describe("coverage gate: write report", () => {
       lines.push("");
     }
     summarize("Tools (52)", tools);
-    summarize("Commands (108)", cmds);
+    summarize(`Commands (${cmds.length})`, cmds);
     summarize("Providers (27)", provs);
 
     writeFileSync(join(REPO_ROOT, ".coverage-report.md"), lines.join("\n"));

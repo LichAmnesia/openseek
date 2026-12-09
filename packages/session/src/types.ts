@@ -41,6 +41,19 @@ export interface ToolCallResolution {
   result: ToolResult;
 }
 
+/** Input to a synchronous ToolPolicy check (runs before approval, in every mode). */
+export interface ToolPolicyRequest {
+  id: string;
+  name: string;
+  input: unknown;
+  cwd: string;
+  mode: ToolMode;
+}
+
+export type PolicyDecision = { allow: true } | { allow: false; message: string };
+
+export type ToolPolicy = (req: ToolPolicyRequest) => PolicyDecision;
+
 export interface ToolApprovalRequest {
   id: string;
   name: string;
@@ -98,6 +111,12 @@ export interface RunOptions {
   apiKey?: string;
   /** Optional baseURL override forwarded to provider.createClient(). */
   baseURL?: string;
+  /**
+   * Extra HTTP headers forwarded to provider.createClient() on every request
+   * of this run (e.g. `X-Osp-Execution-Id` so the osp proxy can attribute
+   * calls to an agent run).
+   */
+  extraHeaders?: Record<string, string>;
   /** Optional override for working directory injected into ToolContext. */
   cwd?: string;
   /** Hard ceiling on the assistant→tool→assistant loop count per turn. */
@@ -130,4 +149,24 @@ export interface RunOptions {
    * synthetic tool error and skips the side effect. YOLO bypasses this hook.
    */
   approveToolCall?: (req: ToolApprovalRequest) => Promise<boolean>;
+  /**
+   * Synchronous policy checked before EVERY tool call in EVERY mode (YOLO
+   * included), ahead of `approveToolCall`. A deny becomes a synthetic tool
+   * error immediately — nothing ever waits on a human. Unset = no policy.
+   */
+  toolPolicy?: ToolPolicy;
+  /**
+   * Fired once, on the first chunk of model output (any token, reasoning or
+   * tool-call input), before it is yielded. A caller's clock for time-to-first
+   * -token; output-free stream housekeeping does not count.
+   */
+  onFirstOutput?: () => void;
+  /**
+   * On a stream error, let tools already running finish and emit `assistant-turn`
+   * for the finished tool call/result pairs (their side effects already happened).
+   * Default false: an errored turn stops at once and adds nothing to history.
+   */
+  keepCompletedOnError?: boolean;
+  /** MCP servers for this run's tools (ToolContext.mcp); unset = the process-wide router. */
+  mcpRouter?: import("@openseek/tool").ToolContext["mcp"];
 }

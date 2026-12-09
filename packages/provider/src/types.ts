@@ -91,6 +91,8 @@ export type ContentBlock =
       toolCallId: string;
       toolName: string;
       args: unknown;
+      /** Opaque provider data that must come back with the call, e.g. Gemini's thought signature. */
+      providerMetadata?: Record<string, Record<string, unknown>>;
     }
   | {
       type: "tool_result";

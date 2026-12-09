@@ -77,3 +77,10 @@ function hasMatchingResult(toolCallId: string, blocks: ContentBlock[]): boolean 
   }
   return false;
 }
+
+/** The prefix of a synthesized turn that ends on a finished tool result; a trailing partial answer is dropped. */
+export function completedToolSteps(messages: OpenSeekMessage[]): OpenSeekMessage[] {
+  let end = messages.length;
+  while (end > 0 && messages[end - 1]?.role !== "tool") end -= 1;
+  return messages.slice(0, end);
+}

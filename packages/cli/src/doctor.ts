@@ -4,7 +4,7 @@
 // config.ts (env > project > user > default) so users can see exactly
 // where each value came from when troubleshooting.
 
-import { loadConfig, type ConfigSource } from "@openseek/provider";
+import { LOCAL_PROVIDER_IDS, loadConfig, probeEndpoint, type ConfigSource } from "@openseek/provider";
 import type { RunResult } from "./index.ts";
 
 const SOURCE_LABEL: Record<ConfigSource, string> = {
@@ -47,4 +47,41 @@ export function runDoctor(
   console.log("  3. user      ~/.openseek/config.toml");
   console.log("  4. default   built-in fallbacks");
   return { exitCode: 0 };
+}
+
+const LOCAL_DEFAULT_URLS: Record<string, string> = {
+  vllm: "http://localhost:8000/v1",
+  ollama: "http://localhost:11434/v1",
+  sglang: "http://localhost:30000/v1",
+};
+
+/**
+ * Connectivity check for self-hosted setups: is the configured endpoint up,
+ * and does it actually serve the configured model? Skipped for hosted
+ * providers without a base_url override. Returns false when something is off.
+ */
+export async function runDoctorProbe(
+  workspace: string = process.cwd(),
+  probe: typeof probeEndpoint = probeEndpoint,
+): Promise<boolean> {
+  const config = loadConfig(workspace);
+  const url = config.baseURL ?? LOCAL_DEFAULT_URLS[config.provider];
+  if (!url || (!config.baseURL && !LOCAL_PROVIDER_IDS.has(config.provider))) return true;
+  console.log("");
+  console.log("Endpoint check:");
+  const r = await probe(url, { apiKey: config.apiKey || undefined, timeoutMs: 4000 });
+  if (!r.ok) {
+    console.log(`  ✗ ${r.baseURL} — ${r.error}`);
+    console.log("    Fix: start the server, or run `openseek local <host:port>` to point at a live one.");
+    return false;
+  }
+  console.log(`  ✓ ${r.baseURL} [${r.server}] ${r.latencyMs}ms, ${r.models.length} model(s)`);
+  const ids = r.models.map((m) => m.id);
+  if (ids.length > 0 && !ids.includes(config.model)) {
+    console.log(`  ✗ model '${config.model}' is not served here. Available: ${ids.slice(0, 8).join(", ")}`);
+    console.log("    Fix: `openseek local --model <id>` (or edit model in ~/.openseek/config.toml).");
+    return false;
+  }
+  if (ids.length > 0) console.log(`  ✓ model '${config.model}' is served`);
+  return true;
 }

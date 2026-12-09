@@ -1,0 +1,24 @@
+// Adapted from pingdotgg/t3code apps/web/src/portDiscoveryState.test.ts@962ed9cb (MIT). See NOTICE.
+import { CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS, PREVIEW_URL_MAX_LENGTH } from "@openseek-gui/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { boundConfiguredLocalServerUrls } from "./portDiscoveryState";
+
+describe("boundConfiguredLocalServerUrls", () => {
+  it("keeps subscription payloads within the discovery RPC bounds", () => {
+    const urls = Array.from(
+      { length: CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS + 1 },
+      (_, index) => `http://localhost:${3_000 + index}`,
+    );
+    urls.unshift(
+      "https://example.com",
+      "not a URL",
+      `http://localhost/${"a".repeat(PREVIEW_URL_MAX_LENGTH)}`,
+    );
+
+    const bounded = boundConfiguredLocalServerUrls(urls);
+
+    expect(bounded).toHaveLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS);
+    expect(bounded.every((url) => url.startsWith("http://localhost:"))).toBe(true);
+  });
+});

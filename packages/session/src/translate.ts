@@ -2,6 +2,7 @@
 // budget for G2.5/2.6/2.8). Pure: takes an ai-SDK TextStreamPart, mutates
 // the running `blocks` array, and emits zero-or-more StreamEvent values.
 
+import { withoutFileBodies } from "./tool-output.ts";
 import type { ContentBlock, OpenSeekMessage } from "@openseek/provider";
 import type { ToolResult } from "@openseek/tool";
 import type { StreamEvent } from "./types.ts";
@@ -33,6 +34,7 @@ export function translateChunk(
       toolCallId: chunk.toolCallId,
       toolName: chunk.toolName,
       args: chunk.input,
+      ...(chunk.providerMetadata ? { providerMetadata: chunk.providerMetadata } : {}),
     });
     return [
       {
@@ -48,7 +50,7 @@ export function translateChunk(
     blocks.push({
       type: "tool_result",
       toolCallId: id,
-      result,
+      result: withoutFileBodies(result),
       isError: result.kind === "error",
     });
     return [

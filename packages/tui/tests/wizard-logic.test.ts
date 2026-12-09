@@ -171,7 +171,10 @@ test("isValidBaseUrl accepts http/https, rejects everything else", () => {
   expect(isValidBaseUrl("https://api.example.com/v1")).toBe(true);
   expect(isValidBaseUrl("  http://x/v1  ")).toBe(true);
   expect(isValidBaseUrl("")).toBe(false);
-  expect(isValidBaseUrl("localhost:8004/v1")).toBe(false);
+  // bare host:port is accepted for LAN boxes (CLI normalizes to http://…/v1)
+  expect(isValidBaseUrl("localhost:8004/v1")).toBe(true);
+  expect(isValidBaseUrl("10.0.0.5:8000")).toBe(true);
+  expect(isValidBaseUrl("just-a-word")).toBe(false);
   expect(isValidBaseUrl("ftp://x")).toBe(false);
 });
 
@@ -227,4 +230,29 @@ test("toResult includes trimmed baseURL for custom only", () => {
     apiKey: "sk",
     model: "deepseek-v4-flash",
   });
+});
+
+// ---------- local providers: URL step, no key step, URL saved ----------
+
+const LOCAL: WizardProviderInfo[] = [
+  ...PROVIDERS,
+  { id: "vllm", label: "vLLM", defaultModel: "local", local: true, defaultBaseURL: "http://localhost:8000/v1" },
+];
+
+test("local provider: provider → baseUrl (prefilled) → model, skipping apiKey", () => {
+  let s = initialWizardState({ provider: "vllm" });
+  s = advanceStep(s, LOCAL);
+  expect(s.step).toBe("baseUrl");
+  expect(s.baseURL).toBe("http://localhost:8000/v1");
+  s = advanceStep({ ...s, baseURL: "10.0.0.5:8000" }, LOCAL);
+  expect(s.step).toBe("model");
+  expect(backStep(s, LOCAL).step).toBe("baseUrl");
+  s = advanceStep({ ...s, model: "qwen" }, LOCAL);
+  expect(s.step).toBe("done");
+  expect(toResult(s, LOCAL)).toEqual({ provider: "vllm", model: "qwen", apiKey: "", baseURL: "10.0.0.5:8000" });
+});
+
+test("local provider keeps a base URL already seeded from config", () => {
+  const s = advanceStep(initialWizardState({ provider: "vllm", baseURL: "http://gpu:8002/c/t/v1" }), LOCAL);
+  expect(s.baseURL).toBe("http://gpu:8002/c/t/v1");
 });

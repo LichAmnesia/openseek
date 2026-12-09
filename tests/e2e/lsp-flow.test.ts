@@ -48,7 +48,7 @@ const fakeEditTool: AnyTool = {
 };
 
 describe("e2e: LSP flow", () => {
-  test("edit tool triggers LSP probe and appends a system message with diagnostics", async () => {
+  test("edit tool triggers LSP probe and carries the diagnostics in the turn history", async () => {
     const dir = mkdtempSync(join(tmpdir(), "openseek-e2e-lsp-"));
     try {
       writeFileSync(join(dir, "broken.ts"), "x");
@@ -81,7 +81,8 @@ describe("e2e: LSP flow", () => {
         model: "mock",
         provider: "mock",
       };
-      for await (const _ev of runSession(state, {
+      const turn: Array<{ role: string }> = [];
+      for await (const ev of runSession(state, {
         provider: fakeProvider(handle.model),
         model: "mock",
         tools: new Map([["edit", fakeEditTool]]),
@@ -90,11 +91,11 @@ describe("e2e: LSP flow", () => {
         cwd: dir,
         lspRouter: router,
       })) {
-        // drain
+        if (ev.type === "assistant-turn") turn.push(...ev.messages);
       }
-      expect(calls).toEqual(["broken.ts"]);
-      const sys = state.messages.find((m) => m.role === "system");
-      expect(sys).toBeDefined();
+      expect(calls).toEqual([join(dir, "broken.ts")]);
+      expect(turn.at(-1)?.role).toBe("user");
+      expect(JSON.stringify(turn.at(-1))).toContain("explode");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

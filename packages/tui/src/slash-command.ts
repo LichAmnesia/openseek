@@ -8,7 +8,7 @@
 //   * Input must START with "/" (no leading whitespace allowed).
 //   * Trailing whitespace is trimmed before matching.
 //   * Match is case-insensitive ("/MODEL" works).
-//   * "/exit" is an alias for "/quit".
+//   * "/exit" and "/q" are aliases for "/quit"; "/models" for "/model".
 //   * "/" alone or "/<unknown>" returns { type: "unknown", command: "..." }.
 //   * Anything else (free text) returns null so the LLM submit path runs.
 
@@ -75,6 +75,7 @@ export function parseSlashCommand(
 
   switch (cmd) {
     case "model":
+    case "models":
       return { type: "model", args };
     case "provider":
       return { type: "provider", args };
@@ -82,6 +83,7 @@ export function parseSlashCommand(
       return { type: "help", args };
     case "quit":
     case "exit":
+    case "q":
       return { type: "quit", args };
     case "clear":
       return { type: "clear", args };

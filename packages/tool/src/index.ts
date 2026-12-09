@@ -41,6 +41,7 @@ export { ensureRelative, resolveWithinCwd } from "./workspace.ts";
 export { setAgentSpawnDeps } from "./tools/agent_spawn.ts";
 export { setAskUserHandler, type AskUserHandler, type AskUserRequest } from "./tools/ask_user_question.ts";
 export { getMcpRouter, setMcpRouter } from "./tools/mcp.ts";
+export { getLspRouter, setLspRouter } from "./tools/lsp.ts";
 export { setSendUserFileHandler, type SendUserFileHandler } from "./tools/send_user_file.ts";
 export { setRemoteTriggerFetch } from "./tools/remote_trigger.ts";
 export { setWebSearchFetch } from "./tools/web_search.ts";

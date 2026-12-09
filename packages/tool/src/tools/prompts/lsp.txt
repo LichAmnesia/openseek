@@ -27,7 +27,9 @@ Inputs
 
 Output format
 -------------
-  [stub] [lsp <op> at <file>:<line>:<col> newName=<n?> — @openseek/lsp not yet wired]
+  op=diagnostics: markdown list of issues, or a note saying the file was clean
+  or was not checked (server not installed / gave no answer).
+  Other ops: [stub] [lsp <op> at <file>:<line>:<col> newName=<n?> — not yet implemented (v0.4)]
 
 `rename` without `newName`:
   kind=error, message="lsp rename requires newName"
@@ -38,8 +40,8 @@ Permission
 
 Stub status
 -----------
-v0.3 returns a placeholder. G3.4 wires the real LSP bridge in
-@openseek/lsp.
+op=diagnostics is real: tsc for JS/TS, pyright for Python, gopls for Go,
+rust-analyzer for Rust, clangd for C/C++. The other ops are placeholders.
 
 Behavior & guardrails
 ---------------------

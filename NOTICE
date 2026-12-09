@@ -1,0 +1,14 @@
+OpenSeek
+Copyright (c) 2026 OpenSeek contributors
+
+OpenSeek GUI (packages/gui-*) adapts design and source code from T3 Code:
+
+  T3 Code — https://github.com/pingdotgg/t3code
+  Reference revision: 962ed9cbca0d204e6fd1123a06c2143b020d05a3
+  Copyright (c) 2026 T3 Tools Inc.
+  Licensed under the MIT License; full text in third-party/t3code-LICENSE.
+
+Files ported from T3 Code carry a header of the form:
+  // Adapted from pingdotgg/t3code <path>@962ed9cb (MIT)
+
+"T3 Code" is a name of its owners; OpenSeek GUI does not use it as a product name.

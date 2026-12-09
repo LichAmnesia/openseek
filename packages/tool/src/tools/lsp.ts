@@ -3,7 +3,9 @@ import {
   formatDiagnostics,
   type LspDiagnostic,
   type LspRouter,
+  type LspStatus,
 } from "@openseek/lsp";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { Tool, ToolResult } from "../types.ts";
 
@@ -36,24 +38,45 @@ export function getLspRouter(): LspRouter {
   return activeRouter;
 }
 
+/** An empty result must not read as "clean" when no server actually looked at the file. */
+function emptyNote(file: string, status: LspStatus | undefined): string {
+  if (status?.state === "not-installed") {
+    return `[lsp] ${status.server} is not installed, so ${file} was not checked. Install: ${status.hint}`;
+  }
+  if (status?.state === "unsupported") return `[lsp] no language server for ${file}; it was not checked`;
+  if (status?.state === "failed") {
+    return `[lsp] ${status.server} gave no answer for ${file} (${status.detail}), so it was not checked${status.hint ? `. Check the install: ${status.hint}` : ""}`;
+  }
+  return `[lsp] no diagnostics for ${file}`;
+}
+
 const lsp: Tool<typeof inputSchema> = {
   name: "lsp",
   description:
-    "Talk to the workspace's language servers. v0.3 ships op='diagnostics' (tsc-backed for .ts/.tsx/.js); hover / definition / references / rename remain stubbed for v0.4.",
+    "Talk to the workspace's language servers. op='diagnostics' works for JS/TS (tsc), Python (pyright), Go (gopls), Rust (rust-analyzer) and C/C++ (clangd) when the server is installed; hover / definition / references / rename remain stubbed.",
   inputSchema,
   permission: "auto",
   async call(input: LspInput, ctx): Promise<ToolResult> {
     if (input.op === "diagnostics") {
       const router = getLspRouter();
       let diags: LspDiagnostic[] = [];
+      let status: LspStatus | undefined;
+      // Workers keep the process cwd elsewhere, so relative paths resolve against the tool's cwd.
+      const path = isAbsolute(input.file) ? input.file : join(ctx.cwd, input.file);
       try {
-        diags = await router.probe(input.file);
+        if (router.probeDetailed) {
+          const r = await router.probeDetailed(path);
+          diags = r.diagnostics;
+          status = r.status;
+        } else {
+          diags = await router.probe(path);
+        }
       } catch (err) {
         ctx.log.warn("lsp probe threw — best-effort fallback", { err: String(err) });
         diags = [];
       }
       if (diags.length === 0) {
-        return { kind: "text", text: `[lsp] no diagnostics for ${input.file}` };
+        return { kind: "text", text: emptyNote(input.file, status) };
       }
       return { kind: "text", text: formatDiagnostics(diags) };
     }

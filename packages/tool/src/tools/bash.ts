@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type BoundedResult, PIPES_HELD_NOTE, runBounded } from "../run-bounded.ts";
 import type { Tool, ToolResult } from "../types.ts";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -25,57 +26,21 @@ const bash: Tool<typeof inputSchema> = {
   permission: "deny-in-plan",
   async call(input: BashInput, ctx): Promise<ToolResult> {
     const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    let timedOut = false;
-    let proc: Bun.Subprocess<"ignore", "pipe", "pipe">;
+    let r: BoundedResult;
     try {
-      proc = Bun.spawn(["/bin/sh", "-c", input.command], {
-        cwd: ctx.cwd,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        signal: ctx.abort,
-      });
+      r = await runBounded(["/bin/sh", "-c", input.command], { cwd: ctx.cwd, abort: ctx.abort, timeoutMs });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { kind: "error", message: `failed to spawn shell: ${msg}` };
     }
-
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        proc.kill("SIGTERM");
-      } catch {
-        // process already gone; ignore
-      }
-    }, timeoutMs);
-
-    let stdout = "";
-    let stderr = "";
-    let exitCode: number | null = null;
-    try {
-      const [outText, errText, code] = await Promise.all([
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text(),
-        proc.exited,
-      ]);
-      stdout = outText;
-      stderr = errText;
-      exitCode = typeof code === "number" ? code : null;
-    } finally {
-      clearTimeout(timer);
+    const stdoutBlock = r.stdout.length > 0 ? `\n## stdout\n${r.stdout}` : "";
+    const stderrBlock = r.stderr.length > 0 ? `\n## stderr\n${r.stderr}` : "";
+    const note = r.pipesHeld ? PIPES_HELD_NOTE : "";
+    if (r.timedOut || r.aborted) {
+      const what = r.timedOut ? `command timed out after ${timeoutMs}ms` : "command cancelled";
+      return { kind: "error", message: `${what}; its process group was killed.${stdoutBlock}${stderrBlock}${note}` };
     }
-
-    if (timedOut) {
-      return {
-        kind: "error",
-        message: `command timed out after ${timeoutMs}ms`,
-      };
-    }
-
-    const header = `# exit ${exitCode ?? "?"}`;
-    const stdoutBlock = stdout.length > 0 ? `\n## stdout\n${stdout}` : "";
-    const stderrBlock = stderr.length > 0 ? `\n## stderr\n${stderr}` : "";
-    return { kind: "text", text: `${header}${stdoutBlock}${stderrBlock}` };
+    return { kind: "text", text: `# exit ${r.exitCode ?? "?"}${stdoutBlock}${stderrBlock}${note}` };
   },
 };
 

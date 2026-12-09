@@ -1,0 +1,21 @@
+// Adapted from pingdotgg/t3code apps/web/src/lib/formatBytes.test.ts@962ed9cb (MIT). See NOTICE.
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { formatBytes } from "./formatBytes";
+
+const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
+vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => runtime.formattingLocale }));
+
+afterEach(() => {
+  runtime.formattingLocale = "en";
+});
+
+describe("formatBytes", () => {
+  it.each([
+    [0, "0 B"],
+    [1_536, "1.50 KB"],
+    [1_048_576, "1.00 MB"],
+  ])("formats %d bytes as %s", (value, label) => {
+    expect(formatBytes(value)).toBe(label);
+  });
+});

@@ -17,7 +17,7 @@ const tasks: Command = {
       return {
         kind: "text",
         payload: {
-          text: "(no tasks — v1.0 will populate from the task tracker subsystem)",
+          text: "(no tasks)",
           data: { count: 0, tasks: [] },
         },
       };

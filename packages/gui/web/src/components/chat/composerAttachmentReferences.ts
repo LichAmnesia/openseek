@@ -1,0 +1,26 @@
+// Adapted from pingdotgg/t3code apps/web/src/components/chat/composerAttachmentReferences.ts@962ed9cb (MIT). See NOTICE.
+import {
+  composerTargetKey,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import {
+  type ComposerContextReference,
+  ensureInlineContextReferences,
+} from "../../lib/composerContextReferences";
+
+export function insertAttachmentReferencesForDraft(input: {
+  target: ComposerThreadTarget;
+  liveAttachmentTargetKey: string;
+  references: ReadonlyArray<ComposerContextReference>;
+  insertReferences: () => boolean;
+}): boolean {
+  if (composerTargetKey(input.target) !== input.liveAttachmentTargetKey) {
+    // The shared editor now belongs to another draft or question.
+    const store = useComposerDraftStore.getState();
+    const prompt = store.getComposerDraft(input.target)?.prompt ?? "";
+    store.setPrompt(input.target, ensureInlineContextReferences(prompt, input.references));
+    return true;
+  }
+  return input.insertReferences();
+}

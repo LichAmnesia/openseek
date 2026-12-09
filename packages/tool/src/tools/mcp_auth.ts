@@ -23,7 +23,7 @@ const mcpAuth: Tool<typeof inputSchema> = {
   inputSchema,
   permission: "ask",
   async call(input: McpAuthInput, ctx): Promise<ToolResult> {
-    const router = getMcpRouter();
+    const router = ctx.mcp ?? getMcpRouter();
     if (!router) {
       return { kind: "error", message: "mcp router not configured" };
     }

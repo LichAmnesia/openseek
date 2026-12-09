@@ -108,6 +108,7 @@ async function runChild(
     baseURL: deps.baseURL,
     cwd: deps.cwd,
     maxSteps: req.maxSteps ?? DEFAULT_MAX_STEPS,
+    ...(deps.toolPolicy ? { toolPolicy: deps.toolPolicy } : {}),
   });
 
   for await (const ev of gen) {
