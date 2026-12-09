@@ -216,7 +216,8 @@ export function resolvePastedPath(previous: string, next: string): string {
   const isTyping = next.startsWith(previous)
     ? next.length === previous.length + 1
     : previous.startsWith(next);
-  if (isTyping) return next;
+  // The Add Project field starts at `~/`: a `/` typed right after it starts an absolute path instead.
+  if (isTyping) return /^~[/\\]\//.test(next) ? next.slice(2) : next;
 
   const match = QUOTED_PATH_AT_END.exec(next);
   // Text before the quote that wasn't in the box is a search, not a folder to paste after.

@@ -22,6 +22,7 @@ import { renameWorktreeBranch, WorktreeSetupTracker } from "./worktrees.ts";
 import { threadWorkspace } from "./threadWorkspace.ts";
 import { searchThread, type SearchThreadInput } from "./threadFind.ts";
 import { searchThreads, type SearchThreadsInput } from "./threadSearch.ts";
+import { normalizeWorkspaceRoot, WorkspaceRootError } from "./workspaceRoot.ts";
 import { listProjectFolders, scaffoldNamedProject, scanFolders } from "./projectFolders.ts";
 import type { Dispatcher } from "./dispatcher.ts";
 import {
@@ -400,10 +401,17 @@ export function orch2Handlers(
         throw new ProjectMutationError({ commandId: commandId as never, message });
       };
       const id = String(mutation.projectId);
+      const workspaceRootOf = (value: unknown) => {
+        try {
+          return normalizeWorkspaceRoot(String(value));
+        } catch (cause) {
+          return fail(cause instanceof WorkspaceRootError ? cause.message : String(cause));
+        }
+      };
       switch (mutation.type) {
         case "project.create": {
           if (store.projects.get(id)?.deletedAt === null) return fail(`Project ${id} already exists.`);
-          const root = String(mutation.workspaceRoot);
+          const root = workspaceRootOf(mutation.workspaceRoot);
           if (mutation.createWorkspaceRootIfMissing === true) mkdirSync(root, { recursive: true });
           return projectRecord(createProject(id, String(mutation.title), root, mutation));
         }
@@ -411,7 +419,7 @@ export function orch2Handlers(
           const project = store.projects.get(id);
           if (!project || project.deletedAt !== null) return fail(`Project ${id} not found.`);
           if (typeof mutation.title === "string") project.title = mutation.title;
-          if (typeof mutation.workspaceRoot === "string") project.workspaceRoot = mutation.workspaceRoot;
+          if (typeof mutation.workspaceRoot === "string") project.workspaceRoot = workspaceRootOf(mutation.workspaceRoot);
           if ("defaultModelSelection" in mutation) {
             project.defaultModelSelection = (mutation.defaultModelSelection as Json | null) ?? null;
           }

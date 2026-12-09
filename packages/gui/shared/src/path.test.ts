@@ -43,6 +43,12 @@ describe("resolvePastedPath", () => {
     expect(resolvePastedPath(previous, next)).toBe(expected);
   });
 
+  it("starts an absolute path when / is typed right after the prefilled ~/", () => {
+    expect(resolvePastedPath("~/", "~//")).toBe("/");
+    expect(resolvePastedPath("~/", "~/c")).toBe("~/c");
+    expect(resolvePastedPath("~/", "~//private/tmp/app")).toBe("/private/tmp/app");
+  });
+
   it.each([
     ["typing a separator", "/Users/me", "/Users/me/"],
     ["deleting", "/Users/me/", "/Users/me"],

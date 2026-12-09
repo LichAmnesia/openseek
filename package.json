@@ -1,6 +1,6 @@
 {
   "name": "openseek",
-  "version": "0.0.12",
+  "version": "0.0.13",
   "description": "Open-source TUI coding agent \u2014 TypeScript / Bun monorepo with multi-provider routing, MCP, LSP, and Plan/Agent/YOLO modes.",
   "license": "MIT",
   "repository": {

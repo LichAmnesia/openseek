@@ -19,6 +19,7 @@ import type { AnyTool, ToolMode } from "@openseek/tool";
 import type { NativeMcpServer } from "../../../cli/src/agent/native/types.ts";
 import { type McpConnectionPool, mcpToolCatalog, poolRouter } from "./mcpClient.ts";
 import type { TurnRunner } from "./dispatcher.ts";
+import { openseekApprovalHook } from "./openseekApprovals.ts";
 import type { Json, RunUsage } from "./store.ts";
 import type { ToolOutcome } from "./toolItems.ts";
 
@@ -97,6 +98,9 @@ export function withAttachmentPaths(
   return lines.length === 0 ? text : `${text}\n\nAttached files:\n${lines.join("\n")}`;
 }
 
+const SETUP_HINT =
+  "Run `openseek local` in a terminal to use a local model (vLLM, Ollama, LM Studio, SGLang, llama.cpp), or `openseek setup` for a cloud provider, then restart OpenSeek.";
+
 export function openseekBackend(options: OpenseekBackendOptions = {}): OpenseekBackend {
   const config = loadConfig();
   const envProvider = nonEmpty(Bun.env.OPENSEEK_GUI_LLM_PROVIDER);
@@ -145,6 +149,7 @@ export function openseekBackend(options: OpenseekBackendOptions = {}): OpenseekB
         provider: provider.id,
       };
       const cwd = request.cwd ?? process.cwd();
+      const approveToolCall = openseekApprovalHook(request.runtimeMode, request.requestApproval);
       let failure: string | null = null;
       let cancelled = false;
       const session = await import("@openseek/session");
@@ -158,6 +163,7 @@ export function openseekBackend(options: OpenseekBackendOptions = {}): OpenseekB
         cwd,
         maxSteps: MAX_STEPS,
         ...(mcpRouter ? { mcpRouter } : {}),
+        ...(approveToolCall ? { approveToolCall } : {}),
         toolPolicy: session.combinePolicies(
           session.createPathPolicy(cwd, { writeRoots: [cwd] }),
           session.createCommandPolicy(cwd, { roots: [cwd] }),
@@ -246,6 +252,25 @@ export function openseekBackend(options: OpenseekBackendOptions = {}): OpenseekB
     return text.trim() || null;
   };
 
+  // A fresh install has no ~/.openseek/config.toml: the built-in cloud default then has no key,
+  // so say how to set a model up instead of showing a ready provider whose first turn fails.
+  const setupState = (): Json => {
+    if (provider === undefined) {
+      return { status: "error", auth: { status: "unknown" }, message: SETUP_HINT };
+    }
+    if (provider.requiresApiKey !== false && apiKey === undefined) {
+      return {
+        status: "warning",
+        auth: { status: "unauthenticated" },
+        message: `No API key for ${provider.id}. ${SETUP_HINT}`,
+      };
+    }
+    if (provider.requiresBaseURL === true && baseURL === undefined) {
+      return { status: "warning", auth: { status: "unknown" }, message: `${provider.id} needs a base URL. ${SETUP_HINT}` };
+    }
+    return { status: "ready", auth: { status: "authenticated" } };
+  };
+
   return {
     runner,
     complete,
@@ -258,8 +283,7 @@ export function openseekBackend(options: OpenseekBackendOptions = {}): OpenseekB
         enabled: true,
         installed: provider !== undefined,
         version: null,
-        status: provider === undefined ? "error" : "ready",
-        auth: { status: "authenticated" },
+        ...setupState(),
         checkedAt: new Date().toISOString(),
         models: models(),
         slashCommands: [GOAL_SLASH_COMMAND],

@@ -1,6 +1,6 @@
 [package]
 name = "openseek-gui"
-version = "0.0.12"
+version = "0.0.13"
 description = "OpenSeek GUI desktop shell"
 license = "MIT"
 edition = "2021"

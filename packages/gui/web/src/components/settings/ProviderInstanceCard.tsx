@@ -1399,7 +1399,18 @@ export function ProviderInstanceCard({
     <SettingsRow
       title={gt`Driver`}
       description={
-        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ??
+        (instance.driver === "openseek" ? (
+          <span>
+            {liveProvider?.message ? <>{liveProvider.message} </> : null}
+            <T>
+              Reads <code className="text-foreground">~/.openseek/config.toml</code>, shared with the{" "}
+              <code className="text-foreground">openseek</code> CLI. Run{" "}
+              <code className="text-foreground">openseek local</code> or{" "}
+              <code className="text-foreground">openseek setup</code> to change the model.
+            </T>
+          </span>
+        ) : undefined) ?? (
           <span>
             <T>
               This instance uses{" "}

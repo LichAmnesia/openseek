@@ -142,6 +142,11 @@ export function forkThread(store: OrchStore, command: Json, now: string): { erro
     forkedFrom: run === null ? null : { type: "run", threadId: source.id, runId: run.id },
     inheritedItems,
   };
+  // OpenSeek's own conversation state carries the tool calls and results, which the transcript
+  // text alone loses ("I never actually ran the edit"). It ends at the source's latest run, so it
+  // fits a fork from there; a Claude or Codex session id is never shared between threads.
+  const latest = countedRuns(source).at(-1);
+  if (run !== null && latest?.id === run.id && Array.isArray(source.wire)) doc.wire = structuredClone(source.wire);
   return { doc };
 }
 

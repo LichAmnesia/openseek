@@ -188,7 +188,9 @@ export class WorktreeSetupTracker {
     };
 
     let startRef = request.baseRef;
-    if (request.startFromOrigin) {
+    // A repository that was never pushed has no origin to start from: use the local branch.
+    const hasOrigin = request.startFromOrigin && (await git(workspaceRoot, ["remote", "get-url", "origin"])).code === 0;
+    if (hasOrigin) {
       this.stage(threadId, "fetch", "running", `origin/${request.baseRef}`);
       await step(["fetch", "origin", request.baseRef]);
       startRef = `origin/${request.baseRef}`;

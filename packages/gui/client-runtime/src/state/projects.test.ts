@@ -20,4 +20,13 @@ describe("resolveProjectPathForDispatch", () => {
     expect(inferProjectTitleFromPath("//server/share")).toBe("share");
     expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
   });
+
+  it("treats an absolute path typed after the prefilled ~/ as that absolute path", () => {
+    expect(resolveProjectPathForDispatch("~//private/tmp/storefront/", null, "MacIntel")).toBe(
+      "/private/tmp/storefront",
+    );
+    expect(resolveProjectPathForDispatch("~///srv/app/../web", null, "Linux")).toBe("/srv/web");
+    expect(resolveProjectPathForDispatch("~/C:\\Users\\me\\app", null, "Win32")).toBe("C:\\Users\\me\\app");
+    expect(resolveProjectPathForDispatch("~/code/app", null, "MacIntel")).toBe("~/code/app");
+  });
 });

@@ -17,6 +17,14 @@ export const isWindowsPlatform = (platform: string): boolean => {
 export const collapsePosixRoot = (value: string, platform: string): string =>
   isWindowsPlatform(platform) ? value : value.replace(/^\/{2,}/, "/");
 
+/** The Add Project field starts at `~/`; an absolute path typed after it is that path, not one under home. */
+export const dropHomePrefixBeforeAbsolute = (value: string): string => {
+  const match = /^~[/\\](.*)$/s.exec(value);
+  if (!match) return value;
+  const rest = match[1] ?? "";
+  return rest.startsWith("/") || isWindowsDrivePath(rest) || isUncPath(rest) ? rest : value;
+};
+
 function getAbsolutePathKind(value: string): "unix" | "windows" | null {
   if (isWindowsDrivePath(value) || isUncPath(value)) {
     return "windows";
@@ -103,7 +111,7 @@ export function resolveProjectPathForDispatch(
   cwd: string | null | undefined,
   platform: string,
 ): string {
-  const trimmedValue = collapsePosixRoot(value.trim(), platform);
+  const trimmedValue = collapsePosixRoot(dropHomePrefixBeforeAbsolute(value.trim()), platform);
   const relativeTo = isExplicitRelativePath(trimmedValue) ? cwd : null;
   // The destination server expands `~/`, so it is a root of its own, and `..` cannot leave it here.
   const base =
