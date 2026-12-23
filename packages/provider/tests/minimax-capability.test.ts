@@ -40,6 +40,23 @@ test("MiniMax M2.7 has highspeed as the /fast variant; highspeed itself has no s
   expect(minimaxProvider.capability("MiniMax-M2.7-highspeed").fastVariant).toBeUndefined();
 });
 
+test("MiniMax availableModels expose M4 and M4-highspeed", () => {
+  const ids = (minimaxProvider.availableModels ?? []).map((m) => m.id);
+  expect(ids).toContain("MiniMax-M4");
+  expect(ids).toContain("MiniMax-M4-Highspeed");
+});
+
+test("MiniMax M4 advertises documented thinking, replay, and context capabilities", () => {
+  const cap = minimaxProvider.capability("MiniMax-M4");
+  expect(cap.contextWindow).toBe(1_000_000);
+  expect(cap.supportsThinking).toBe(true);
+  expect(cap.requiresReasoningReplay).toBe(true);
+  expect(cap.supportsToolUse).toBe(true);
+  expect(cap.payloadMode).toBe("chat-completions");
+  expect(cap.fastVariant).toBe("MiniMax-M4-Highspeed");
+  expect(minimaxProvider.capability("MiniMax-M4-Highspeed").fastVariant).toBeUndefined();
+});
+
 test("MiniMax createClient returns a non-null object without hitting the network", () => {
   const client = minimaxProvider.createClient("MiniMax-M2.7", { apiKey: "sk-test" });
   expect(client).toBeDefined();

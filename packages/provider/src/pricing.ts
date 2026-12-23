@@ -136,6 +136,10 @@ export const PRICING: Record<string, ModelPricing> = {
   // SKUs — same as Anthropic's Sonnet 90% discount shape.
   "MiniMax-M2.7": { input: 0.3, cachedInput: 0.06, output: 1.2 },
   "MiniMax-M2.7-highspeed": { input: 0.6, cachedInput: 0.06, output: 2.4 },
+  // M4 standard non-US pay-as-you-go: $0.80 input / $3.10 output /
+  // $0.05 cache-read per 1M tokens (official pricing overview).
+  "MiniMax-M4": { input: 0.8, cachedInput: 0.05, output: 3.1 },
+  "MiniMax-M4-Highspeed": { input: 1.6, cachedInput: 0.1, output: 6.2 },
 };
 
 const PER_MILLION = 1_000_000;

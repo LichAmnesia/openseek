@@ -40,6 +40,16 @@ test("estimateCost gpt-4o pricing", () => {
   expect(usd).toBeCloseTo(12.5, 4);
 });
 
+test("MiniMax M4 standard pricing covers input, output, and cache reads", () => {
+  expect(getPricing("MiniMax-M4")).toEqual({ input: 0.8, cachedInput: 0.05, output: 3.1 });
+  expect(getPricing("MiniMax-M4-Highspeed")).toEqual({
+    input: 1.6,
+    cachedInput: 0.1,
+    output: 6.2,
+  });
+  expect(estimateCost({ totalIn: 1_000_000, totalOut: 1_000_000, cacheRead: 1_000_000 }, "MiniMax-M4")).toBeCloseTo(3.15, 4);
+});
+
 test("estimateCost unknown model returns 0", () => {
   const usd = estimateCost({ totalIn: 1_000_000, totalOut: 1_000_000 }, "no-such-model");
   expect(usd).toBe(0);
